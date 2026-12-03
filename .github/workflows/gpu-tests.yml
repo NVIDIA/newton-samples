@@ -57,6 +57,30 @@ jobs:
           fetch-depth: ${{ inputs.newton-main-base == '' && 1 || 0 }}
       - name: Verify NVIDIA GPU
         run: nvidia-smi
+      - name: Install Microsoft Visual C++ runtime
+        # mujoco.dll links MSVCP140.dll and MSVCP140_ATOMIC_WAIT.dll from the
+        # Visual C++ 2015-2022 runtime, which the Windows GPU runner image lacks.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dll = Join-Path $env:SystemRoot 'System32\MSVCP140_ATOMIC_WAIT.dll'
+          if (Test-Path $dll) {
+            Write-Output "Visual C++ runtime present: $((Get-Item $dll).VersionInfo.FileVersion)"
+            exit 0
+          }
+          $installer = Join-Path $env:RUNNER_TEMP 'vc_redist.x64.exe'
+          Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $installer
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "Unexpected installer signature: $($signature.Status) $($signature.SignerCertificate.Subject)"
+          }
+          $process = Start-Process $installer -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
+          # 3010: installed, restart pending; 1638: a newer version is already installed.
+          if ($process.ExitCode -notin 0, 1638, 3010) {
+            throw "vc_redist.x64.exe failed with exit code $($process.ExitCode)"
+          }
+          if (-not (Test-Path $dll)) { throw "$dll is still missing after installing the runtime" }
+          Write-Output "Installed Visual C++ runtime $((Get-Item $dll).VersionInfo.FileVersion)"
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           version: "0.12.2"

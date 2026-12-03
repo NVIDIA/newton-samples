@@ -24,6 +24,8 @@ For the engine's API and user guides, see the
 - An NVIDIA GPU with a compatible driver is recommended for CUDA acceleration.
 - A working graphics display for the interactive OpenGL viewer.
 - Internet access and Git on `PATH` to download robot assets on first use.
+- On Windows, the [Microsoft Visual C++ 2015-2022 Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
+  (x64), which MuJoCo requires.
 
 The project depends on `newton[examples]>=1.7.0`. The included lockfile pins the
 tested versions of Newton, Warp, MuJoCo, MuJoCo Warp, and the viewer dependencies.
