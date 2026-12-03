@@ -24,9 +24,12 @@ def freeze(path: Path) -> None:
     result = subprocess.run(
         [uv, "pip", "freeze", "--python", sys.executable], check=True, capture_output=True, text=True
     )
+    # Drop local (editable or file://) entries: they are this checkout and would
+    # publish the runner's directory layout in public artifacts.
+    lines = [line for line in result.stdout.splitlines(keepends=True) if "file://" not in line]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(result.stdout, encoding="utf-8")
-    print(result.stdout, end="")
+    path.write_text("".join(lines), encoding="utf-8")
+    print("".join(lines), end="")
 
 
 def warp_cache_identity() -> None:
