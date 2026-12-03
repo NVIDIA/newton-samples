@@ -6,7 +6,8 @@
 # the sample after 28 days.
 #
 # Opening the removal PR requires the repository setting "Allow GitHub Actions
-# to create and approve pull requests" (Settings > Actions > General).
+# to create and approve pull requests" (Settings > Actions > General >
+# Workflow permissions); the organization must allow it too.
 
 name: Nightly failure remediation
 
@@ -34,6 +35,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      # actions: dispatch CI on removal PRs, which GITHUB_TOKEN events do not trigger.
+      actions: write
       contents: write
       issues: write
       pull-requests: write

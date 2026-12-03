@@ -33,8 +33,10 @@ jobs:
     uses: ./.github/workflows/gpu-tests.yml
     with:
       newton: main
-      # Copy-pr-bot branches hold the PR head: compare with main. Pushes to
-      # main compare with the previous main commit. Manual runs gate on all.
+      # Copy-pr-bot branches and manual runs on other branches (such as those
+      # dispatched for automation PRs) compare with main. Pushes to main
+      # compare with the previous main commit. Manual runs on main gate on all.
       newton-main-base: >-
-        ${{ startsWith(github.ref, 'refs/heads/pull-request/') && 'origin/main'
+        ${{ (startsWith(github.ref, 'refs/heads/pull-request/')
+        || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && 'origin/main'
         || (github.event_name == 'push' && 'HEAD~1' || '') }}

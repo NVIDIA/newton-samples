@@ -28,6 +28,10 @@ import sys
 import urllib.error
 from pathlib import Path
 
+# Workflows that check a PR. Events caused by GITHUB_TOKEN do not start
+# workflows, except workflow_dispatch, so they are dispatched on the PR branch.
+# Their check runs land on the PR's head commit under the usual check names.
+CI_WORKFLOWS = ("quality.yml", "tests.yml")
 PING_DAYS = (7, 14, 21)
 REMOVAL_DAYS = 28
 EXTENSION_LABEL = "remediation-extended"
@@ -144,8 +148,9 @@ class Remediator:
             f"Maintainers: {owners or '_none assigned_'}.\n\n"
             "This PR deletes the sample folder, its CODEOWNERS rule, and its card in the top-level README. "
             "Before merging, run `python .github/scripts/check_examples.py` for remaining references and "
-            "tidy the README table. PRs opened by GitHub Actions do not trigger CI; push a commit or close "
-            "and reopen this PR to run it."
+            "tidy the README table. CI was dispatched on this branch because PRs opened by GitHub Actions "
+            "do not trigger it; after pushing a commit, rerun it from the Actions tab or via "
+            f"`gh workflow run <workflow> --ref {branch}`."
         )
         try:
             pull = self.github.request("POST", "/pulls", {"title": title, "head": branch, "base": "main", "body": body})
@@ -159,7 +164,13 @@ class Remediator:
                 self.github.request("POST", f"/issues/{pull['number']}/labels", {"labels": [REMOVAL_LABEL]})
             except urllib.error.HTTPError:
                 pass  # Labels are a convenience.
+        self.dispatch_ci(branch)
         return pull.get("html_url", "")
+
+    def dispatch_ci(self, branch: str) -> None:
+        for workflow in CI_WORKFLOWS:
+            self.github.request("POST", f"/actions/workflows/{workflow}/dispatches", {"ref": branch})
+            print(f"Dispatched {workflow} on {branch}")
 
     def run(self, now: datetime.datetime) -> int:
         failed = 0
