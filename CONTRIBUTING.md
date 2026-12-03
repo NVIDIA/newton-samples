@@ -96,6 +96,10 @@ for every sample when shared files change (`conftest.py`, `pyproject.toml`,
 Failures in other samples appear as warnings; the nightly run tracks them.
 Tests against the locked Newton version must always pass.
 
+Dependabot opens weekly PRs (Mondays, 06:00 UTC) for Python dependencies in
+`uv.lock` and for GitHub Actions. Minor and patch updates are grouped into one
+PR. GPU CI on these PRs starts after a maintainer comments `/ok to test <sha>`.
+
 ### Test Time Budget
 
 Each sample's tests (setup, call, and teardown combined) must finish within
