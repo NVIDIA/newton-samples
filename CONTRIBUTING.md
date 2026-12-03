@@ -51,6 +51,49 @@ and at least one GitHub owner in CODEOWNERS, as shown above. A wildcard or
 topic-wide rule does not satisfy this check.
 
 
+## Compliance Checks
+
+Every PR runs `.github/scripts/check_examples.py` over the whole repository.
+Run it locally before opening a PR:
+
+```bash
+uv run python .github/scripts/check_examples.py
+```
+
+It verifies that:
+
+- Each sample follows the layout above, has a CODEOWNERS entry, and has
+  `tests/test_*.py`.
+- Each Python file starts with the NVIDIA SPDX header (any year or year range);
+  adapted upstream files keep their upstream line in addition:
+  ```python
+  # SPDX-FileCopyrightText: Copyright (c) <year> NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+  # SPDX-License-Identifier: Apache-2.0
+  ```
+  Workflow and script files (`.yml`, `.yaml`, `.sh`, `.ps1`) need an SPDX
+  copyright and `Apache-2.0` license line.
+- Each sample has a `README.md` that shows an image from its `images/` folder.
+- Images in `images/` are PNG, JPEG, GIF, or WebP with a **4:3** aspect ratio
+  (for example 1280x960), and every image is referenced by a README.
+- The top-level README has a card for each sample that links to its README and
+  shows its preview image.
+- Every relative link and `#heading` anchor in Markdown files resolves.
+
+
+## Continuous Integration
+
+PRs and pushes to `main` run the following on Linux and Windows:
+
+- CPU tests on Python 3.11 and 3.12 against the locked Newton version, and on
+  Python 3.12 against Newton `main`.
+- The full GPU suite against both the locked Newton version and Newton `main`.
+  GPU runs start once copy-pr-bot has copied the vetted PR commit.
+
+Testing Newton `main` on PRs surfaces upcoming API and behavior changes before
+merge. The nightly run repeats the Newton `main` GPU suite on both platforms and
+opens issues for failing samples.
+
+
 ## Remediation Process
 
 1. When your contribution falls out of compliance we will open a Github issue and assign it to you.

@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The Newton Developers
+# SPDX-License-Identifier: Apache-2.0
+
+# Reusable full-suite GPU run on Linux and Windows. Called by tests.yml (PRs
+# and main) and newton-main.yml (nightly). Steps avoid shell-specific syntax
+# because Windows runners default to PowerShell.
+
+name: GPU tests (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      newton:
+        description: "'locked' tests uv.lock; 'main' resolves Newton from its main branch."
+        type: string
+        default: locked
+
+permissions:
+  contents: read
+
+jobs:
+  cuda:
+    name: ${{ matrix.platform }} / RTX PRO 6000
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: linux-amd64-gpu-rtxpro6000-latest-1
+          - platform: windows
+            runner: windows-amd64-gpu-rtxpro6000-latest-1
+    env:
+      WARP_CACHE_PATH: ${{ github.workspace }}/.cache/warp
+    steps:
+      - name: Validate inputs
+        if: inputs.newton != 'locked' && inputs.newton != 'main'
+        run: |
+          echo "::error::Unsupported newton input '${{ inputs.newton }}'; use 'locked' or 'main'."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify NVIDIA GPU
+        run: nvidia-smi
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.2"
+          python-version: "3.12"
+          enable-cache: true
+      - name: Resolve latest Newton main
+        if: inputs.newton == 'main'
+        # Override Newton only in this checkout. Explicitly refresh the Git
+        # revision so a cached resolution cannot keep testing an older commit.
+        run: uv add --no-sync --upgrade-package newton "newton[examples] @ git+https://github.com/newton-physics/newton.git@main"
+      - name: Install resolved dependencies
+        run: uv sync --locked --dev
+      - name: Cache compiled Warp kernels
+        uses: ./.github/actions/cache-warp
+      - name: Record installed dependencies
+        run: uv run --locked python .github/scripts/ci_environment.py freeze test-results/environment.txt
+      - name: Run full suite with CUDA required
+        run: uv run --locked pytest --require-cuda --durations=10 --junitxml=test-results/cuda.xml
+      - name: Upload test results and resolved dependencies
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: tests-cuda-newton-${{ inputs.newton }}-${{ matrix.platform }}
+          path: |
+            test-results/
+            pyproject.toml
+            uv.lock
+          retention-days: 14
+          if-no-files-found: warn

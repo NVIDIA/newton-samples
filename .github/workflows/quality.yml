@@ -17,28 +17,59 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  example-structure:
-    name: Example layout and CODEOWNERS
+  compliance:
+    name: Example compliance
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Test example validation
+      - name: Test compliance checks
         run: python3 -m unittest discover -s .github/scripts/tests -v
-      - name: Validate all example folders and owners
+      - name: Check layout, CODEOWNERS, headers, READMEs, images, and links
         run: python3 .github/scripts/check_examples.py
 
-  cpu:
-    name: CPU / Python ${{ matrix.python-version }}
+  lint:
+    name: Lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.2"
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install locked dependencies
+        run: uv sync --locked --dev
+      - name: Lint tested code
+        run: |
+          uv run --locked ruff check conftest.py .github/scripts examples/*/*/
+          uv run --locked ruff format --check conftest.py .github/scripts examples/*/*/
+
+  cpu:
+    name: CPU / ${{ matrix.os }} / Python ${{ matrix.python-version }} / Newton ${{ matrix.newton }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-24.04, windows-2025]
         # The locked imgui-bundle has Linux wheels starting at Python 3.11.
         python-version: ["3.11", "3.12"]
+        newton: [locked]
+        include:
+          # Catch upcoming Newton changes before merging. The GPU workflow
+          # also runs the full suite against Newton main.
+          - os: ubuntu-24.04
+            python-version: "3.12"
+            newton: main
+          - os: windows-2025
+            python-version: "3.12"
+            newton: main
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,19 +79,20 @@ jobs:
           version: "0.12.2"
           python-version: ${{ matrix.python-version }}
           enable-cache: true
-      - name: Install locked dependencies
+      - name: Resolve latest Newton main
+        if: matrix.newton == 'main'
+        run: uv add --no-sync --upgrade-package newton "newton[examples] @ git+https://github.com/newton-physics/newton.git@main"
+      - name: Install resolved dependencies
         run: uv sync --locked --dev
-      - name: Lint tested code
-        run: |
-          uv run --locked ruff check conftest.py .github/scripts examples/*/*/
-          uv run --locked ruff format --check conftest.py .github/scripts examples/*/*/
+      - name: Record installed dependencies
+        run: uv run --locked python .github/scripts/ci_environment.py freeze test-results/environment.txt
       - name: Run CPU tests
         run: uv run --locked pytest -m "not cuda" --junitxml=test-results/cpu.xml
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: tests-cpu-${{ matrix.python-version }}
+          name: tests-cpu-${{ matrix.os }}-py${{ matrix.python-version }}-newton-${{ matrix.newton }}
           path: test-results/
           retention-days: 14
           if-no-files-found: warn
