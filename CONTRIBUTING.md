@@ -90,12 +90,37 @@ PRs and pushes to `main` run the following on Linux and Windows:
   GPU runs start once copy-pr-bot has copied the vetted PR commit.
 
 Testing Newton `main` on PRs surfaces upcoming API and behavior changes before
-merge. The nightly run repeats the Newton `main` GPU suite on both platforms and
-opens issues for failing samples.
+merge. A Newton `main` failure fails the PR only for samples the PR changes, or
+for every sample when shared files change (`conftest.py`, `pyproject.toml`,
+`uv.lock`, or the `examples` package `__init__.py`/`__main__.py` files).
+Failures in other samples appear as warnings; the nightly run tracks them.
+Tests against the locked Newton version must always pass.
+
+### Test Time Budget
+
+Each sample's tests (setup, call, and teardown combined) must finish within
+**3 minutes** on the Linux GPU runner (RTX PRO 6000) with the locked Newton
+version. The run prints a per-sample timing table and fails when a sample
+exceeds the budget. Check locally with:
+
+```bash
+uv run --locked pytest --sample-time-budget 180
+```
 
 
 ## Remediation Process
 
-1. When your contribution falls out of compliance we will open a Github issue and assign it to you.
-2. After 7, 14, and 21 days of no remediation we will ping the issue.
-3. After 28 days of no remediation the contribution will be removed from Newton Samples. You may request an extension in the Github issue.
+The nightly run tests every sample against Newton `main` on Linux and Windows.
+The following steps are automated:
+
+1. When a sample fails, an issue labeled `nightly-failure` is opened and
+   assigned to the sample's CODEOWNERS. Later failures add comments.
+2. After 7, 14, and 21 days without remediation, the maintainers are pinged
+   on the issue.
+3. After 28 days without remediation, a PR that removes the sample is opened
+   and linked from the issue.
+
+The issue closes automatically once the nightly run passes on all platforms,
+which stops the process. To request an extension, reply on the issue; a
+repository maintainer adds the `remediation-extended` label to pause the
+process and removes it to resume.

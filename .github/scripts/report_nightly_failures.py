@@ -6,7 +6,9 @@
 Failing JUnit test cases from each platform (Linux, Windows) are grouped by
 sample folder (examples/<category>/<sample>/) and labeled with the platform. Owners of the failing test files come from
 CODEOWNERS; users are assigned and teams are mentioned. An open issue for the
-same sample receives a comment instead of a duplicate issue. Failures that
+same sample receives a comment instead of a duplicate issue. When every
+platform produced results, open issues for samples that now pass are closed,
+which also stops the remediation clock (see remediate_nightly_failures.py). Failures that
 cannot be attributed to a test file (dependency resolution, timeouts, a
 platform without results) are reported in a single infrastructure issue assigned to the
 CODEOWNERS of the nightly workflow file.
@@ -213,6 +215,26 @@ class GitHub:
             page += 1
 
 
+def issue_key(issue: dict) -> str | None:
+    match = re.search(r"<!-- nightly-failure-key: (.+?) -->", issue.get("body") or "")
+    return match[1] if match else None
+
+
+def close_resolved(github: GitHub, existing: list[dict], failures: dict, run_url: str) -> None:
+    """Close open issues whose sample (or infrastructure) passed on every platform."""
+    for issue in existing:
+        key = issue_key(issue)
+        if key is None or key in failures:
+            continue
+        github.request(
+            "POST",
+            f"/issues/{issue['number']}/comments",
+            {"body": f"Resolved: the [nightly Newton-main run]({run_url}) passes on all platforms."},
+        )
+        github.request("PATCH", f"/issues/{issue['number']}", {"state": "closed", "state_reason": "completed"})
+        print(f"Closed #{issue['number']} for {key}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -231,6 +253,12 @@ def main() -> int:
     )
     parser.add_argument("--codeowners", type=Path, default=Path(".github/CODEOWNERS"))
     parser.add_argument("--root", type=Path, default=Path("."))
+    parser.add_argument(
+        "--outcome",
+        choices=("success", "failure"),
+        default="failure",
+        help="Result of the test job; a failure without failing tests is reported as infrastructure.",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Print issue writes instead of sending them.")
     args = parser.parse_args()
 
@@ -251,13 +279,19 @@ def main() -> int:
             print(f"::warning::{junit} not found; reporting an infrastructure failure")
             label = f"[{platform}] " if platform else ""
             failures[INFRA_KEY].append((f"{label}no test results (setup failed or timed out)", "", None))
-    if not failures:
+    complete = INFRA_KEY not in failures
+    if not failures and args.outcome == "failure":
         # The job failed but no test case did: setup, collection, or a timeout.
         failures = {INFRA_KEY: []}
+        complete = False
 
     rules = codeowners_rules(args.codeowners) if args.codeowners.is_file() else []
     revision = next(filter(None, map(newton_revision, args.environment)), None)
     existing = github.open_issues() if not args.dry_run or os.environ.get("GH_TOKEN") else []
+    if complete:
+        close_resolved(github, existing, failures, run_url)
+    if not failures:
+        return 0
     github.ensure_label()
 
     for key, tests in sorted(failures.items()):

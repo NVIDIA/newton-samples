@@ -54,6 +54,10 @@ jobs:
     name: CPU / ${{ matrix.os }} / Python ${{ matrix.python-version }} / Newton ${{ matrix.newton }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    env:
+      # PR checkouts are merge commits and pushes add one commit to main, so
+      # HEAD~1 is the base. Manual runs gate Newton main on all samples.
+      NEWTON_MAIN_BASE: ${{ matrix.newton == 'main' && github.event_name != 'workflow_dispatch' && 'HEAD~1' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -74,6 +78,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ matrix.newton == 'main' && 2 || 1 }}
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           version: "0.12.2"
@@ -87,7 +92,12 @@ jobs:
       - name: Record installed dependencies
         run: uv run --locked python .github/scripts/ci_environment.py freeze test-results/environment.txt
       - name: Run CPU tests
+        # With a gate, the next step decides the outcome from the results.
+        continue-on-error: ${{ env.NEWTON_MAIN_BASE != '' }}
         run: uv run --locked pytest -m "not cuda" --junitxml=test-results/cpu.xml
+      - name: Gate on samples this change touches
+        if: ${{ !cancelled() && env.NEWTON_MAIN_BASE != '' }}
+        run: uv run --locked python .github/scripts/gate_newton_main.py --junit test-results/cpu.xml --base "${{ env.NEWTON_MAIN_BASE }}"
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0

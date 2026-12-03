@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Enforce the remediation process in CONTRIBUTING.md for open nightly-failure
+# issues: ping maintainers after 7, 14, and 21 days and open a PR that removes
+# the sample after 28 days.
+#
+# Opening the removal PR requires the repository setting "Allow GitHub Actions
+# to create and approve pull requests" (Settings > Actions > General).
+
+name: Nightly failure remediation
+
+on:
+  schedule:
+    - cron: "43 7 * * *" # Daily at 07:43 UTC, after the nightly run reports.
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Print the pings and removal PRs instead of creating them.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: remediation
+  cancel-in-progress: false
+
+jobs:
+  remediate:
+    name: Ping maintainers and propose removals
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Apply the remediation schedule
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry-run && '--dry-run' || '' }}
+        run: python3 .github/scripts/remediate_nightly_failures.py $DRY_RUN

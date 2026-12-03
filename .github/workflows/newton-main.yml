@@ -23,12 +23,12 @@ jobs:
       newton: main
 
   report:
-    # Open or update an issue per failing sample, assigned to its CODEOWNERS.
-    # Runs separately so the job executing Newton main never holds a token
-    # that can write issues.
-    name: Report failing samples
+    # Open or update an issue per failing sample, assigned to its CODEOWNERS,
+    # and close issues for samples that pass again. Runs separately so the job
+    # executing Newton main never holds a token that can write issues.
+    name: Report sample status
     needs: tests
-    if: ${{ always() && needs.tests.result == 'failure' && github.ref == 'refs/heads/main' }}
+    if: ${{ always() && contains(fromJSON('["success", "failure"]'), needs.tests.result) && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -51,6 +51,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >-
           python3 .github/scripts/report_nightly_failures.py
+          --outcome ${{ needs.tests.result }}
           --junit linux=nightly-results/tests-cuda-newton-main-linux/test-results/cuda.xml
           --junit windows=nightly-results/tests-cuda-newton-main-windows/test-results/cuda.xml
           --environment nightly-results/tests-cuda-newton-main-linux/test-results/environment.txt

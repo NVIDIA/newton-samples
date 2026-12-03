@@ -14,6 +14,17 @@ on:
         description: "'locked' tests uv.lock; 'main' resolves Newton from its main branch."
         type: string
         default: locked
+      newton-main-base:
+        description: >-
+          With newton 'main': Git revision to diff against. Failures in samples
+          the change does not touch become warnings (see gate_newton_main.py).
+          Empty makes every failure fail the job.
+        type: string
+        default: ""
+      sample-time-budget:
+        description: Per-sample test time budget in seconds, enforced on Linux with the locked Newton.
+        type: number
+        default: 180
 
 permissions:
   contents: read
@@ -42,6 +53,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The Newton-main gate diffs against the base revision.
+          fetch-depth: ${{ inputs.newton-main-base == '' && 1 || 0 }}
       - name: Verify NVIDIA GPU
         run: nvidia-smi
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
@@ -61,7 +74,15 @@ jobs:
       - name: Record installed dependencies
         run: uv run --locked python .github/scripts/ci_environment.py freeze test-results/environment.txt
       - name: Run full suite with CUDA required
-        run: uv run --locked pytest --require-cuda --durations=10 --junitxml=test-results/cuda.xml
+        # With a gate, the next step decides the outcome from the results.
+        # The Linux runner is the reference hardware for the time budget.
+        continue-on-error: ${{ inputs.newton == 'main' && inputs.newton-main-base != '' }}
+        run: >-
+          uv run --locked pytest --require-cuda --durations=10 --junitxml=test-results/cuda.xml
+          ${{ inputs.newton == 'locked' && matrix.platform == 'linux' && format('--sample-time-budget {0}', inputs.sample-time-budget) || '' }}
+      - name: Gate on samples this change touches
+        if: ${{ !cancelled() && inputs.newton == 'main' && inputs.newton-main-base != '' }}
+        run: uv run --locked python .github/scripts/gate_newton_main.py --junit test-results/cuda.xml --base "${{ inputs.newton-main-base }}"
       - name: Upload test results and resolved dependencies
         if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
