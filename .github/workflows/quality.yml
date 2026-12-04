@@ -90,7 +90,10 @@ jobs:
           enable-cache: true
       - name: Resolve latest Newton main
         if: matrix.newton == 'main'
-        run: uv add --no-sync --upgrade-package newton "newton[examples] @ git+https://github.com/newton-physics/newton.git@main"
+        # Remove both Newton requirements before replacing them with the Git dependency.
+        run: |
+          uv remove --frozen newton
+          uv add --no-sync --upgrade-package newton "newton[examples] @ git+https://github.com/newton-physics/newton.git@main"
       - name: Install resolved dependencies
         run: uv sync --locked --dev
       - name: Record installed dependencies
