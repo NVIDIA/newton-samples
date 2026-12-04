@@ -105,7 +105,9 @@ Tests against the locked Newton version must always pass.
 
 Dependabot opens weekly PRs (Mondays, 06:00 UTC) for Python dependencies in
 `uv.lock` and for GitHub Actions. Minor and patch updates are grouped into one
-PR. GPU CI on these PRs starts after a maintainer comments `/ok to test <sha>`.
+PR. Copy-pr-bot automatically starts GPU CI for ready Dependabot PRs with
+verified commits. If a PR needs manual approval, a maintainer can comment
+`/ok to test <sha>`.
 
 ### Test Time Budget
 

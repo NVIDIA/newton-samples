@@ -3,8 +3,8 @@
 
 # Weekly dependency update PRs. Security updates are opened as soon as an
 # advisory appears when "Dependabot security updates" is enabled in the
-# repository's Code security settings. GPU CI on these PRs needs a maintainer's
-# "/ok to test <sha>" comment for copy-pr-bot.
+# repository's Code security settings. Copy-pr-bot automatically starts GPU CI
+# for ready Dependabot PRs with verified commits.
 
 version: 2
 updates:
