@@ -29,6 +29,7 @@ testpaths = ["examples"]
 addopts = "--strict-config --strict-markers -ra"
 markers = [
     "cuda: requires an NVIDIA GPU and a working CUDA driver",
+    "slow: long-running simulation regression included in main and nightly GPU runs",
 ]
 
 [tool.uv.build-backend]

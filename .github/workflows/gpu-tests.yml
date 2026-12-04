@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The Newton Developers
 # SPDX-License-Identifier: Apache-2.0
 
-# Reusable full-suite GPU run on Linux and Windows. Called by tests.yml (PRs
+# Reusable GPU run on Linux and Windows. Called by tests.yml (PRs
 # and main) and newton-main.yml (nightly). Steps avoid shell-specific syntax
 # because Windows runners default to PowerShell.
 
@@ -97,12 +97,14 @@ jobs:
         uses: ./.github/actions/cache-warp
       - name: Record installed dependencies
         run: uv run --locked python .github/scripts/ci_environment.py freeze test-results/environment.txt
-      - name: Run full suite with CUDA required
+      - name: Run suite with CUDA required
         # With a gate, the next step decides the outcome from the results.
         # The Linux runner is the reference hardware for the time budget.
+        # PR copy branches skip slow tests; main and nightly runs include them.
         continue-on-error: ${{ inputs.newton == 'main' && inputs.newton-main-base != '' }}
         run: >-
           uv run --locked pytest --require-cuda --durations=10 --junitxml=test-results/cuda.xml
+          ${{ startsWith(github.ref, 'refs/heads/pull-request/') && '-m "not slow"' || '' }}
           ${{ inputs.newton == 'locked' && matrix.platform == 'linux' && format('--sample-time-budget {0}', inputs.sample-time-budget) || '' }}
       - name: Gate on samples this change touches
         if: ${{ !cancelled() && inputs.newton == 'main' && inputs.newton-main-base != '' }}

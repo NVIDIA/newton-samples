@@ -93,8 +93,9 @@ PRs and pushes to `main` run the following on Linux and Windows:
 
 - CPU tests on Python 3.11 and 3.12 against the locked Newton version, and on
   Python 3.12 against Newton `main`.
-- The full GPU suite against both the locked Newton version and Newton `main`.
-  GPU runs start once copy-pr-bot has copied the vetted PR commit.
+- The GPU suite against both the locked Newton version and Newton `main`.
+  PR runs skip tests marked `slow`; pushes to `main` and nightly runs include
+  the full suite. GPU runs start once copy-pr-bot has copied the vetted PR commit.
 
 Testing Newton `main` on PRs surfaces upcoming API and behavior changes before
 merge. A Newton `main` failure fails the PR only for samples the PR changes, or
