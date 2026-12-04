@@ -11,7 +11,9 @@ requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE.md", "THIRD_PARTY_NOTICES.md"]
 dependencies = [
-    "newton[examples]>=1.7.0",
+    # Keep the version on the plain name so Dependabot can match it to uv.lock.
+    "newton>=1.7.0",
+    "newton[examples]",
 ]
 
 [project.urls]
