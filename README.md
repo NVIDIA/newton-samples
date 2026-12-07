@@ -72,6 +72,25 @@ Choose a sample below for launch instructions, configuration, and validation.
     <td width="33%"></td>
     <td width="33%"></td>
   </tr>
+  <tr>
+    <td colspan="3"><h3>Cable</h3></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <a href="examples/cable/cable_pile/README.md">
+        <img width="100%" src="examples/cable/cable_pile/images/preview.jpg" alt="Coiled cables falling onto a tangled pile of cables">
+      </a>
+    </td>
+    <td width="33%"></td>
+    <td width="33%"></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <a href="examples/cable/cable_pile/README.md">Cable Pile</a>
+    </td>
+    <td width="33%"></td>
+    <td width="33%"></td>
+  </tr>
 </table>
 
 ## Contributing
