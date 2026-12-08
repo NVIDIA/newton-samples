@@ -73,6 +73,6 @@ def pytest_sessionstart(session):
 @pytest.fixture
 def cuda_device():
     if not wp.is_cuda_available():
-        pytest.skip("Coupled pulley regression requires CUDA")
+        pytest.skip("Simulation regression requires CUDA")
     with wp.ScopedDevice("cuda:0"):
         yield

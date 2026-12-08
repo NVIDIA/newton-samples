@@ -62,14 +62,20 @@ Choose a sample below for launch instructions, configuration, and validation.
         <img width="100%" src="examples/multiphysics/franka_pulley_mechanical_advantage/images/preview.jpg" alt="Franka robot grasping a cable end beside a block-and-tackle pulley mechanism and guided load">
       </a>
     </td>
-    <td width="33%"></td>
+    <td align="center" width="33%">
+      <a href="examples/multiphysics/industrial_lamination/README.md">
+        <img width="100%" src="examples/multiphysics/industrial_lamination/images/preview.jpg" alt="UR5e robot applying laminate to a curved windshield with a deformable roller">
+      </a>
+    </td>
     <td width="33%"></td>
   </tr>
   <tr>
     <td align="center" width="33%">
       <a href="examples/multiphysics/franka_pulley_mechanical_advantage/README.md">Franka Pulley Mechanical Advantage</a>
     </td>
-    <td width="33%"></td>
+    <td align="center" width="33%">
+      <a href="examples/multiphysics/industrial_lamination/README.md">Industrial Lamination</a>
+    </td>
     <td width="33%"></td>
   </tr>
 </table>
