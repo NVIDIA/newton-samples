@@ -22,6 +22,7 @@ from __future__ import annotations
 import colorsys
 import itertools
 import math
+import time
 from dataclasses import dataclass
 
 import newton
@@ -31,6 +32,7 @@ import warp as wp
 from newton.solvers import SolverVBD
 
 import examples
+from examples.cable.cable_pile.broad_phase_bvh import BroadPhaseBVH
 
 DEFAULT_NUM_CABLES = 24
 MAX_NUM_CABLES = 2048
@@ -74,6 +76,16 @@ DEFAULT_STACK_SIDES = 10
 
 # Default end-connector box (length along the cable, width, height) in cable radii.
 CONNECTOR_SIZE_RADII = (16.0, 6.0, 6.0)
+
+# Broad phases that find candidate shape pairs: sweep and prune, or a bounding volume hierarchy.
+BROAD_PHASES = ("sap", "bvh")
+
+# How the viewer draws cable segments: as capsule meshes, or as open tubes with
+# TUBE_SIDES sides. Tubes keep the cable thickness and draw several times faster,
+# so rendering does not limit large piles.
+RENDER_MODES = ("capsules", "tubes")
+TUBE_SIDES = 8
+TUBE_MESH = "/cable_pile/tube"
 
 # Thickness of the optional container's floor and walls [m].
 CONTAINER_THICKNESS = 0.02
@@ -192,6 +204,27 @@ def helix_points(
     polyline_length = np.linalg.norm(np.diff(points, axis=0), axis=1).sum()
     points *= length / polyline_length
     return points - points.mean(axis=0)
+
+
+@wp.kernel
+def segment_transforms(
+    body_q: wp.array[wp.transform],
+    shape_body: wp.array[int],
+    shape_world: wp.array[int],
+    shape_transform: wp.array[wp.transform],
+    segment_index: wp.array[int],
+    world_offsets: wp.array[wp.vec3],
+    has_offsets: int,
+    xforms: wp.array[wp.transform],
+):
+    """World transforms of the capsule segments."""
+    i = wp.tid()
+    shape = segment_index[i]
+    xform = wp.transform_multiply(body_q[shape_body[shape]], shape_transform[shape])
+    if has_offsets != 0:
+        p = wp.transform_get_translation(xform) + world_offsets[shape_world[shape]]
+        xform = wp.transform(p, wp.transform_get_rotation(xform))
+    xforms[i] = xform
 
 
 @dataclass
@@ -351,8 +384,10 @@ def create_pile_layout(
         raise ValueError("cable_length must be positive")
     if not (math.isfinite(cable_radius) and cable_radius > 0.0):
         raise ValueError("cable_radius must be positive")
-    if cable_length / segments < cable_radius:
-        raise ValueError("segments must be at most cable_length / cable_radius")
+    # A segment shorter than the cable diameter makes capsules that are two segments
+    # apart on the same cable overlap at rest, so they would always be in contact.
+    if cable_length / segments < 2.0 * cable_radius * (1.0 - 1.0e-9):
+        raise ValueError("segments must be at most cable_length / (2 * cable_radius)")
     if max_windings < 0.0:
         raise ValueError("max_windings must be non-negative")
     if not 0.0 <= min_windings <= max_windings:
@@ -462,9 +497,9 @@ class _PileBuilder(newton.ModelBuilder):
     """Model builder that skips enumerating every candidate shape pair.
 
     ``finalize()`` lists all shape pairs in Python for the explicit broad phase,
-    which takes minutes for a large pile. The sweep-and-prune broad phase used
-    here finds pairs on the fly and does not read that list. If Newton renames
-    this internal hook the override is simply unused and setup is slower.
+    which takes minutes for a large pile. The broad phases used here find pairs
+    on the fly and do not read that list. If Newton renames this internal hook
+    the override is simply unused and setup is slower.
     """
 
     def _find_shape_contact_pairs(self, model):
@@ -566,6 +601,12 @@ class Example:
         self.num_worlds = int(args.num_worlds)
         if self.num_worlds < 1:
             raise ValueError("num_worlds must be at least 1")
+        self.render_mode = str(args.render_mode)
+        if self.render_mode not in RENDER_MODES:
+            raise ValueError(f"render_mode must be one of {', '.join(RENDER_MODES)}")
+        self.broad_phase = str(args.broad_phase)
+        if self.broad_phase not in BROAD_PHASES:
+            raise ValueError(f"broad_phase must be one of {', '.join(BROAD_PHASES)}")
 
         self._respawn_requested = False
         self.build()
@@ -606,14 +647,11 @@ class Example:
         twist_damping_time = self.bend_damping_time if self.twist_damping_time is None else self.twist_damping_time
 
         builder = self._new_builder()
-        cable_cfg = builder.default_shape_cfg.copy()
-        if self.cable_mass is not None:
-            capsule_volume = area * (segment_length + 4.0 / 3.0 * self.cable_radius)
-            cable_cfg.density = self.cable_mass / (self.segments * capsule_volume)
         rod = newton.Rod([wp.vec3(*(float(v) for v in p)) for p in points], radius=self.cable_radius)
         segment_bodies, joints = builder.add_rod(
             rod=rod,
-            cfg=cable_cfg,
+            # Without a cable mass, the mass comes from the default density.
+            total_mass=self.cable_mass,
             stretch_stiffness=stretch_rigidity / segment_length,
             shear_stiffness=shear_rigidity / segment_length,
             bend_stiffness=bend_rigidity / segment_length,
@@ -622,7 +660,6 @@ class Example:
             twist_damping=twist_damping_time * twist_rigidity / segment_length,
             # With connectors the cable's root is the first connector instead.
             wrap_in_articulation=not self.connectors,
-            body_frame_origin="com",
         )
         # Segment lengths differ by rounding error only. Give every capsule the
         # exact same size so the viewer draws them all as instances of one mesh
@@ -763,6 +800,12 @@ class Example:
     def build(self):
         """Build the model, solver, and state for the current pile settings."""
         self.sim_time = 0.0
+        # Smoothed timings [ms] for the side panel: GPU time of one simulated frame
+        # and wall time of one render call. None until measured.
+        self._sim_ms = None
+        self._render_ms = None
+        self._sim_events = None
+        self._sim_recorded = False
         self.sim_dt = self.frame_dt / self.sim_substeps
         self.layout = create_pile_layout(
             self.num_cables,
@@ -826,8 +869,8 @@ class Example:
             ]
         self.model = builder.finalize()
 
-        # Size persistent contact history before graph capture. Sweep and prune
-        # keeps collision detection fast for piles with tens of thousands of segments.
+        # Size persistent contact history before graph capture. Both broad phases
+        # find candidate pairs on the fly, which a pile of tens of thousands of segments needs.
         shape_count = self.model.shape_count
         self.collision_pipeline = newton.CollisionPipeline(
             self.model,
@@ -836,11 +879,13 @@ class Example:
             rigid_contact_max=max(8 * shape_count, 4096),
             shape_pairs_max=max(32 * shape_count, 4096),
         )
+        if self.broad_phase == "bvh":
+            # The pipeline only constructs its own broad phases, so the BVH takes the place of sweep and prune.
+            self.collision_pipeline.broad_phase = BroadPhaseBVH(self.model)
         self.contacts = self.collision_pipeline.contacts()
         self.solver = SolverVBD(
             self.model,
             iterations=self.sim_iterations,
-            rigid_compliant_alm=True,
             rigid_body_contact_buffer_size=self.contact_buffer_size,
             rigid_contact_history=True,
         )
@@ -849,6 +894,7 @@ class Example:
         self.state_1 = self.model.state()
         self.control = self.model.control()
 
+        self._setup_segment_tubes()
         self.viewer.set_model(self.model)
         if self.num_worlds > 1 and hasattr(self.viewer, "set_world_offsets"):
             # Worlds share the origin in simulation; spread them out for display.
@@ -888,18 +934,121 @@ class Example:
                 if hasattr(self.viewer, "register_ui_callback"):
                     self.viewer.register_ui_callback(self.gui, position="side")
             self.build()
+        timed = self.model.device.is_cuda
+        if timed:
+            if self._sim_events is None or self._sim_events[0].device != self.model.device:
+                self._sim_events = (
+                    wp.Event(self.model.device, enable_timing=True),
+                    wp.Event(self.model.device, enable_timing=True),
+                )
+            elif self._sim_recorded:
+                # The previous frame has finished by now: rendering waits for it.
+                self._smooth("_sim_ms", wp.get_event_elapsed_time(*self._sim_events))
+            wp.record_event(self._sim_events[0])
         if self.graph:
             wp.capture_launch(self.graph)
         else:
             self.simulate()
+        if timed:
+            wp.record_event(self._sim_events[1])
+            self._sim_recorded = True
         self.sim_time += self.frame_dt
 
+    def _setup_segment_tubes(self):
+        """In tube mode, hide the cable capsules and prepare to draw open tubes instead."""
+        self._segment_index = None
+        if self.render_mode != "tubes":
+            return
+        model = self.model
+        shape_type = model.shape_type.numpy()
+        capsules = np.flatnonzero((shape_type == int(newton.GeoType.CAPSULE)) & (model.shape_body.numpy() >= 0))
+        if capsules.size == 0:
+            return
+        # Hidden shapes still collide. Connectors and the container stay visible.
+        flags = model.shape_flags.numpy()
+        flags[capsules] &= ~int(newton.ShapeFlags.VISIBLE)
+        model.shape_flags.assign(flags)
+        scale = model.shape_scale.numpy()[capsules[0]]  # (radius, half length, 0), same for every segment
+        device = model.device
+        self._segment_index = wp.array(capsules, dtype=int, device=device)
+        self._no_offsets = wp.zeros(1, dtype=wp.vec3, device=device)
+        self._segment_scales = wp.array(
+            np.tile([scale[0], scale[0], scale[1]], (capsules.size, 1)), dtype=wp.vec3, device=device
+        )
+        self._segment_colors = wp.array(model.shape_color.numpy()[capsules], dtype=wp.vec3, device=device)
+        self._segment_xforms = wp.empty(capsules.size, dtype=wp.transform, device=device)
+        self._tube_mesh_logged = False
+
+    def _log_tube_mesh(self):
+        """A unit open tube along Z (radius 1, half length 1) with smooth normals."""
+        angles = np.linspace(0.0, 2.0 * np.pi, TUBE_SIDES, endpoint=False)
+        ring = np.stack([np.cos(angles), np.sin(angles)], axis=1)
+        points = np.concatenate([np.c_[ring, -np.ones(TUBE_SIDES)], np.c_[ring, np.ones(TUBE_SIDES)]])
+        normals = np.concatenate([np.c_[ring, np.zeros(TUBE_SIDES)]] * 2)
+        k = np.arange(TUBE_SIDES)
+        k2 = (k + 1) % TUBE_SIDES
+        indices = np.concatenate([np.c_[k, k2, k + TUBE_SIDES], np.c_[k2, k2 + TUBE_SIDES, k + TUBE_SIDES]])
+        self.viewer.log_mesh(
+            TUBE_MESH,
+            wp.array(points, dtype=wp.vec3),
+            wp.array(indices.reshape(-1), dtype=wp.int32),
+            normals=wp.array(normals, dtype=wp.vec3),
+            hidden=True,  # a prototype for the instances, not an object to draw
+            backface_culling=False,
+        )
+        self._tube_mesh_logged = True
+
+    def _smooth(self, name, value, weight=0.1):
+        """Exponential moving average of a timing, stored as an attribute."""
+        old = getattr(self, name)
+        setattr(self, name, value if old is None else old + weight * (value - old))
+
     def render(self):
+        # Finish queued simulation work first, so it is not counted as render time.
+        # The GPU runs simulation and drawing one after the other anyway.
+        wp.synchronize_device(self.model.device)
+        start = time.perf_counter()
+        self._render_frame()
+        self._smooth("_render_ms", 1.0e3 * (time.perf_counter() - start))
+
+    def _render_frame(self):
         self.viewer.begin_frame(self.sim_time)
         self.viewer.log_state(self.state_0)
+        if self._segment_index is not None and hasattr(self.viewer, "log_instances"):
+            if not self._tube_mesh_logged:
+                self._log_tube_mesh()
+            offsets = getattr(self.viewer, "world_offsets", None)
+            wp.launch(
+                segment_transforms,
+                dim=self._segment_index.shape[0],
+                inputs=[
+                    self.state_0.body_q,
+                    self.model.shape_body,
+                    self.model.shape_world,
+                    self.model.shape_transform,
+                    self._segment_index,
+                    offsets if offsets is not None else self._no_offsets,
+                    int(offsets is not None),
+                ],
+                outputs=[self._segment_xforms],
+            )
+            self.viewer.log_instances(
+                "/cable_pile/tubes", TUBE_MESH, self._segment_xforms, self._segment_scales, self._segment_colors, None
+            )
         self.viewer.end_frame()
 
+    def _gui_timings(self, ui):
+        """Show how fast the simulation and the viewer run, each on its own."""
+        if self._sim_ms is not None:
+            ui.text(f"Simulation: {1.0e3 / self._sim_ms:6.1f} fps  ({self._sim_ms:5.1f} ms / frame)")
+            ui.text(f"  real time x{1.0e3 * self.frame_dt / self._sim_ms:.2f}")
+        if self._render_ms is not None:
+            ui.text(f"Rendering:  {1.0e3 / self._render_ms:6.1f} fps  ({self._render_ms:5.1f} ms / frame)")
+        ui.separator()
+
     def gui(self, ui):
+        self._gui_timings(ui)
+
         def optional(label, value, fmt="%.4g"):
             """Edit a setting that is derived automatically while it is zero."""
             changed, edited = ui.input_float(f"{label} (0 = auto)", value or 0.0, format=fmt)
@@ -911,7 +1060,7 @@ class Example:
         _, self.num_cables = ui.slider_int("Cables", self.num_cables, 1, MAX_NUM_CABLES)
         _, self.cable_length = ui.slider_float("Length [m]", self.cable_length, 0.2, 5.0)
         _, self.cable_radius = ui.slider_float("Radius [m]", self.cable_radius, 0.001, 0.05, "%.4f")
-        max_segments = max(2, int(self.cable_length / self.cable_radius))
+        max_segments = max(2, int(self.cable_length / (2.0 * self.cable_radius)))
         _, self.segments = ui.slider_int("Segments", min(self.segments, max_segments), 2, min(200, max_segments))
         _, self.max_windings = ui.slider_float("Max windings", self.max_windings, 0.0, 10.0)
         _, self.min_windings = ui.slider_float("Min windings", min(self.min_windings, self.max_windings), 0.0, 10.0)
@@ -984,6 +1133,8 @@ class Example:
             _, self.num_worlds = ui.slider_int("Worlds", self.num_worlds, 1, 64)
             _, self.sim_substeps = ui.slider_int("Substeps", self.sim_substeps, 1, 40)
             _, self.sim_iterations = ui.slider_int("VBD iterations", self.sim_iterations, 1, 40)
+            _, index = ui.combo("Broad phase", BROAD_PHASES.index(self.broad_phase), list(BROAD_PHASES))
+            self.broad_phase = BROAD_PHASES[index]
             ui.tree_pop()
 
         if ui.button("Drop new pile"):
@@ -1094,6 +1245,20 @@ class Example:
         )
         parser.add_argument(
             "--num-worlds", type=int, default=1, help="Number of independent copies of the pile to simulate."
+        )
+        parser.add_argument(
+            "--render-mode",
+            choices=RENDER_MODES,
+            default="capsules",
+            help="How the viewer draws cables: 'capsules' draws capsule meshes; 'tubes' draws low-polygon "
+            "open tubes of the same thickness, which render several times faster for large piles.",
+        )
+        parser.add_argument(
+            "--broad-phase",
+            choices=BROAD_PHASES,
+            default="sap",
+            help="How collision detection finds candidate shape pairs: 'sap' sweeps the shapes sorted along one "
+            "axis; 'bvh' queries a bounding volume hierarchy, which is faster for large piles.",
         )
 
         material = parser.add_argument_group("cable material")

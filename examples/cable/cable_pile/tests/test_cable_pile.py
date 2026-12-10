@@ -2,11 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 
 
+import newton
 import newton.viewer
 import numpy as np
 import pytest
+import warp as wp
 
 from examples.cable.cable_pile import example_cable_pile as cable_pile
+from examples.cable.cable_pile.broad_phase_bvh import BroadPhaseBVH
+
+
+def candidate_pairs(pipeline):
+    """Return the shape pairs that the pipeline's broad phase found in the last collision pass."""
+    count = int(pipeline.broad_phase_pair_count.numpy()[0])
+    return {tuple(pair) for pair in pipeline.broad_phase_shape_pairs.numpy()[:count].tolist()}
 
 
 def sample_cable(layout, cable, subdivisions=4):
@@ -48,7 +57,7 @@ def test_layout_is_random_but_reproducible():
 
 @pytest.mark.parametrize(
     ("num_cables", "length", "segments", "radius"),
-    [(40, 2.0, 50, 0.02), (60, 1.0, 10, 0.004), (30, 0.6, 10, 0.05)],
+    [(40, 2.0, 50, 0.02), (60, 1.0, 10, 0.004), (30, 1.0, 10, 0.05)],
 )
 def test_layout_starts_without_overlap(num_cables, length, segments, radius):
     layout = cable_pile.create_pile_layout(
@@ -116,6 +125,8 @@ def test_helix_points(windings):
         ({"num_cables": 0}, "num_cables"),
         ({"segments": 1}, "segments"),
         ({"segments": 500}, "segments"),
+        # A 1.5 m cable of 12 mm radius holds at most 62 segments of one diameter.
+        ({"segments": 63}, "segments"),
         ({"cable_length": 0.0}, "cable_length"),
         ({"cable_radius": -1.0}, "cable_radius"),
         ({"max_windings": -1.0}, "max_windings"),
@@ -134,11 +145,54 @@ def test_invalid_configuration(kwargs, message):
         cable_pile.create_pile_layout(**config)
 
 
+def test_bvh_broad_phase_matches_sweep_and_prune():
+    rng = np.random.default_rng(0)
+    # Each world holds spheres packed closely enough to overlap, one body with two
+    # shapes, a static box, and its own ground plane.
+    world = newton.ModelBuilder()
+    world.add_ground_plane()
+    world.add_shape_box(-1, xform=wp.transform((0.0, 0.0, 0.3), wp.quat_identity()), hx=0.3, hy=0.3, hz=0.05)
+    for position in rng.uniform(-0.5, 0.5, size=(40, 3)) + (0.0, 0.0, 0.5):
+        body = world.add_body(xform=wp.transform(tuple(position), wp.quat_identity()))
+        world.add_shape_sphere(body, radius=0.08)
+    world.add_shape_sphere(body, xform=wp.transform((0.1, 0.0, 0.0), wp.quat_identity()), radius=0.08)
+
+    # A plane and a static box that are not in any world collide with every world.
+    scene = newton.ModelBuilder()
+    scene.add_shape_plane((1.0, 0.0, 0.0, 0.4))
+    shared_box = scene.add_shape_box(
+        -1, xform=wp.transform((0.0, 0.0, 0.7), wp.quat_identity()), hx=0.4, hy=0.4, hz=0.05
+    )
+    scene.replicate(world, 3)
+    model = scene.finalize()
+    world_of_shape = model.shape_world.numpy()
+    assert sorted(np.unique(world_of_shape)) == [-1, 0, 1, 2]
+
+    pipeline = newton.CollisionPipeline(model, broad_phase="sap")
+    state, contacts = model.state(), pipeline.contacts()
+    pipeline.collide(state, contacts)
+    expected = candidate_pairs(pipeline)
+
+    pipeline.broad_phase = BroadPhaseBVH(model)
+    pipeline.collide(state, contacts)
+    assert candidate_pairs(pipeline) == expected
+
+    # The pairs cover each world's own shapes and the shared box against every world.
+    worlds = {tuple(sorted(world_of_shape[list(pair)])) for pair in expected}
+    assert {(0, 0), (1, 1), (2, 2), (-1, 0), (-1, 1), (-1, 2)} <= worlds
+    assert {world_of_shape[b] for a, b in expected if a == shared_box} == {0, 1, 2}
+    assert len(expected) > 200
+
+
 @pytest.mark.cuda
-def test_cables_settle_into_pile(cuda_device):
-    args = cable_pile.Example.create_parser().parse_args(["--num-cables", "12", "--segments", "30"])
+@pytest.mark.parametrize("broad_phase", cable_pile.BROAD_PHASES)
+def test_cables_settle_into_pile(cuda_device, broad_phase):
+    args = cable_pile.Example.create_parser().parse_args(
+        ["--num-cables", "12", "--segments", "30", "--broad-phase", broad_phase]
+    )
     example = cable_pile.Example(newton.viewer.ViewerNull(), args)
     assert example.graph is not None
+    assert isinstance(example.collision_pipeline.broad_phase, BroadPhaseBVH) == (broad_phase == "bvh")
     assert example.model.body_count == 12 * 30
     for _ in range(360):
         example.step()
@@ -154,6 +208,18 @@ def test_cables_settle_into_pile(cuda_device):
     for bodies in example.cable_bodies:
         spacing = np.linalg.norm(np.diff(body_q[bodies, :3], axis=0), axis=1)
         assert spacing.max() < 1.05 * example.cable_length / example.segments
+
+    # Both broad phases find the same candidate pairs in the settled pile.
+    model, pipeline = example.model, example.collision_pipeline
+    pipeline.collide(example.state_0, example.contacts)
+    pairs = candidate_pairs(pipeline)
+    assert len(pairs) > 100
+    if broad_phase == "bvh":
+        pipeline.broad_phase = newton.geometry.BroadPhaseSAP(model.shape_world, shape_flags=model.shape_flags)
+    else:
+        pipeline.broad_phase = BroadPhaseBVH(model)
+    pipeline.collide(example.state_0, example.contacts)
+    assert candidate_pairs(pipeline) == pairs
 
 
 @pytest.mark.cuda
@@ -178,7 +244,9 @@ def test_respawn_rebuilds_pile(cuda_device):
 @pytest.mark.cuda
 def test_thickness_sets_mass_and_stiffness(cuda_device):
     def build(radius):
-        args = cable_pile.Example.create_parser().parse_args(["--num-cables", "2", "--cable-radius", str(radius)])
+        args = cable_pile.Example.create_parser().parse_args(
+            ["--num-cables", "2", "--segments", "30", "--cable-radius", str(radius)]
+        )
         return cable_pile.Example(newton.viewer.ViewerNull(), args).model
 
     thin, thick = build(0.01), build(0.02)

@@ -24,7 +24,7 @@ Set the number of cables, their length, their segmentation, and their
 thickness:
 
 ```bash
-uv run -m examples cable_pile --num-cables 200 --cable-length 2.5 --segments 80 --cable-radius 0.02
+uv run -m examples cable_pile --num-cables 200 --cable-length 2.5 --segments 60 --cable-radius 0.02
 uv run -m examples cable_pile --help
 ```
 
@@ -37,7 +37,7 @@ rebuilds the scene with the current values.
 | --- | --- | --- |
 | `--num-cables` | Number of cables to drop, at most 2048. | `24` |
 | `--cable-length` | Length of each cable in meters. | `1.5` |
-| `--segments` | Capsule segments per cable. | `40` |
+| `--segments` | Capsule segments per cable, at most `cable length / (2 x cable radius)`. | `40` |
 | `--cable-radius` | Cable radius in meters. Sets the cable's mass and stiffness as well as its thickness. | `0.012` |
 | `--min-windings` | Fewest turns of a cable's coil; at most `--max-windings`. | `0` |
 | `--max-windings` | Each cable is coiled with a random number of turns between `--min-windings` and this value. | `3` |
@@ -55,6 +55,8 @@ rebuilds the scene with the current values.
 | `--stack-sides` | Number of sides of the stacked layout's polygon. | `10` |
 | `--max-tilt` | Largest angle between a cable's axis and the horizontal in the random layout, in degrees. | uniformly random orientation |
 | `--num-worlds` | Number of independent copies of the pile to simulate. | `1` |
+| `--render-mode` | How the viewer draws cables: `capsules` or `tubes` (8-sided open tubes of the same thickness; about 6x faster per frame at 1000 cables). | `capsules` |
+| `--broad-phase` | How collision detection finds candidate shape pairs: `sap` or `bvh` (see [Broad phase](#broad-phase)). | `sap` |
 
 Cable material. Rigidities are per unit length, so they do not depend on
 `--segments`; per-joint stiffness is the rigidity divided by the segment length.
@@ -153,14 +155,45 @@ They are modeled as solid elastic rods: per-joint stretch and bend stiffness
 follow from the radius and the segment length, so changing `--segments` refines
 a cable without changing how stiff it is, while a thicker cable is heavier and
 stiffer. The coiled shape is each cable's rest shape, so cables with more
-windings stay curled in the pile. Collision detection uses a sweep-and-prune
-broad phase and runs every substep, and the frame is captured as a CUDA graph
-on CUDA devices.
+windings stay curled in the pile. Collision detection runs every substep, and
+the frame is captured as a CUDA graph on CUDA devices.
 
 A cable that is too short or too coarsely segmented for its sampled winding
-count gets fewer turns, and `--segments` may not exceed
-`cable length / cable radius`. Piles with more cables than `--winding-variants`
+count gets fewer turns. `--segments` may not exceed
+`cable length / (2 x cable radius)`: a segment must be at least as long as the
+cable diameter, or segments two apart on the same cable would overlap. Piles with more cables than `--winding-variants`
 reuse that many random coil shapes, each instanced at its own random pose.
+
+### Broad phase
+
+`--broad-phase` selects how collision detection finds the pairs of shapes that
+may touch. Both choices find the same pairs, so the choice only changes the
+speed.
+
+- `sap` (the default) is Newton's sweep and prune. It sorts the shapes along
+  one fixed axis and tests every pair whose intervals overlap on that axis. In
+  a dense pile most of those pairs are far apart on the other two axes: a
+  settled pile of 1000 cables tests about 390 pairs for each pair it keeps.
+- `bvh` rebuilds a bounding volume hierarchy of the shapes
+  ([`warp.Bvh`](https://nvidia.github.io/warp/)) every substep and queries it
+  with each shape's bounding box. The rebuild has a fixed cost, so `bvh` is
+  slower for small piles and faster for large ones.
+
+Time of one frame (10 substeps) of a settled pile with default settings on an
+NVIDIA RTX 6000 Ada:
+
+| Cables | Segments | `sap` | `bvh` |
+| --- | --- | --- | --- |
+| 24 | 960 | 5.4 ms | 6.9 ms |
+| 100 | 4,000 | 6.7 ms | 8.9 ms |
+| 200 | 8,000 | 8.8 ms | 9.6 ms |
+| 500 | 20,000 | 16.8 ms | 12.6 ms |
+| 1000 | 40,000 | 52.4 ms | 16.5 ms |
+
+The BVH broad phase is in [`broad_phase_bvh.py`](broad_phase_bvh.py).
+`newton.CollisionPipeline` has no option for a custom broad phase, so the
+example builds the pipeline with sweep and prune and then replaces its broad
+phase. The BVH broad phase does not support speculative contacts.
 
 ## Validation
 
@@ -177,8 +210,10 @@ rises above its release height, or exceeds the free-fall speed bound.
 CPU tests cover the pile layout: cable count, length, and segmentation; random
 heights, orientations, and windings; reproducibility by seed; coil shape
 options; overlap-free release poses for thin and thick cables; flat-laid
-cables; connector clearance; the stacked layout's polygon layers; and invalid
-configuration. CUDA regression tests drop a pile and check that it settles into
+cables; connector clearance; the stacked layout's polygon layers; invalid
+configuration; and that the BVH broad phase finds the same shape pairs as sweep
+and prune in several worlds. CUDA regression tests drop a pile with each broad
+phase and check that it settles into
 a single heap with inextensible cables, rebuild the scene with new settings,
 check how thickness sets mass and stiffness, check that drag limits the fall
 speed, build the 2048-cable maximum, drop cables into cup and bowl containers,
