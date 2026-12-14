@@ -49,6 +49,27 @@ downloaded on demand and are not bundled in this repository or its Python packag
 - License: BSD-3-Clause; Copyright 2018 ROS Industrial Consortium.
 - [Upstream license at that revision](https://github.com/newton-physics/newton-assets/blob/0deda9b1a68d1c202a6115a78ce0ff61ac861e00/universal_robots_ur5e/LICENSE).
 
+## Revo3 YCB tactile grasp
+
+The example loads Lixin Xu and Ke Zhang's
+[Revo3 YCB tactile grasp](https://github.com/DavidLXu/revo3-ycb-tactile-grasp/tree/cf555642878f3e4b0c7864fde86a3fd547f01c84)
+at revision `cf555642878f3e4b0c7864fde86a3fd547f01c84`. The hand link meshes,
+fingertip tetrahedra, six textured YCB scans, collision meshes, grasp plans and
+the authors' solver are fetched at runtime, not redistributed in our source or wheel.
+
+- YCB `google_16k` scans: Calli et al., *The YCB Object and Model Set*, ICAR 2015 /
+  IJRR 2017, [YCB Benchmarks](https://www.ycbbenchmarks.com/). Upstream identifies
+  the scans as [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- Revo3 right-hand and fingertip meshes: the Revo3 hand model, as credited in the
+  [upstream README](https://github.com/DavidLXu/revo3-ycb-tactile-grasp/blob/cf555642878f3e4b0c7864fde86a3fd547f01c84/README.md#credits).
+- The external FEM/IPC backend comes from `newton-tactile-simulation`; see the
+  authors' [solver provenance](https://github.com/DavidLXu/revo3-ycb-tactile-grasp/blob/cf555642878f3e4b0c7864fde86a3fd547f01c84/src/vbd_tactile/VENDORED.md).
+  The pinned checkout does not declare a blanket license for the hand or solver.
+  This repository's Apache-2.0 license does not relicense them.
+
+The example preview is an original plot of the five simulated fingertip force
+histories. It contains no hand geometry, object scans, textures, or upstream imagery.
+
 ## Dependencies
 
 Newton Samples' Python dependencies are installed separately under their own
