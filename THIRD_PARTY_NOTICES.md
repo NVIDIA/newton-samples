@@ -54,3 +54,21 @@ downloaded on demand and are not bundled in this repository or its Python packag
 Newton Samples' Python dependencies are installed separately under their own
 licenses. They are declared in [pyproject.toml](pyproject.toml), and the resolved
 versions are recorded in [uv.lock](uv.lock).
+
+## Revo3 single-hand cat's cradle
+
+The physics setup, contact adapter, kinematics, trajectory interpolation, pickup
+diagnostics, and two normalized joint-command recordings are adapted from
+[DavidLXu/Revo3-Newton-CatCradle at b93f0ad](https://github.com/DavidLXu/Revo3-Newton-CatCradle/tree/b93f0ad2e1c8e78d12ec3fb2acb699bef014bff0).
+Copyright 2026 DavidLXu and contributors. These components use
+[Apache-2.0](LICENSE.md). The rope contact kernel retains the original Newton
+Developers copyright (2025). The port adds the Newton Samples viewer and
+runner, a forward/reverse cycle and tests. The original
+[NOTICE](https://github.com/DavidLXu/Revo3-Newton-CatCradle/blob/b93f0ad2e1c8e78d12ec3fb2acb699bef014bff0/NOTICE)
+documents the solver adaptation.
+
+The example reads BrainCo's [Revo3 left hand description at 6db7e2e](https://github.com/BrainCoTech/brainco-description/blob/6db7e2ed1d864ee0a3ab6ff62d43a303787137f6/revo3_system/urdf/revo3_left.urdf)
+at runtime. BrainCo retains the rights to the description. The fixed revision
+has no identified standalone asset license. The sample package contains the
+Apache-licensed motion records and collision-proxy code. The URDF is fetched
+separately, and no BrainCo meshes are required.
