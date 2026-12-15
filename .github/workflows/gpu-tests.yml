@@ -22,7 +22,7 @@ on:
         type: string
         default: ""
       sample-time-budget:
-        description: Per-sample test time budget in seconds, enforced on Linux with the locked Newton.
+        description: Per-sample test time budget in seconds, enforced on Linux with the locked Newton. Over budget warns; over twice the budget fails.
         type: number
         default: 180
 
