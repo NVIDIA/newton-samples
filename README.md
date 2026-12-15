@@ -27,7 +27,7 @@ For the engine's API and user guides, see the
 - On Windows, the [Microsoft Visual C++ 2015-2022 Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
   (x64), which MuJoCo requires.
 
-The project declares `newton[examples]>=1.7.0` as its dependency. The included
+The project declares `newton[examples]>=1.9.0` as its dependency. The included
 lockfile pins versions of Newton, Warp, MuJoCo, MuJoCo Warp, and the viewer
 dependencies for reproducible setup. Examples must run and pass their tests
 against both the **locked dependencies** (checked in PR CI) and **Newton `main`**

@@ -114,8 +114,11 @@ verified commits. If a PR needs manual approval, a maintainer can comment
 
 Each sample's tests (setup, call, and teardown combined) must finish within
 **3 minutes** on the Linux GPU runner (RTX PRO 6000) with the locked Newton
-version. The run prints a per-sample timing table and fails when a sample
-exceeds the budget. Check locally with:
+version. The run prints a per-sample timing table. A sample over the budget
+produces a warning; it fails when a sample takes more than **twice** the budget
+(6 minutes). Treat a warning as a request to shorten the tests: a cold kernel
+cache can cause a one-off overrun, but repeated warnings need a fix. Check
+locally with:
 
 ```bash
 uv run --locked pytest --sample-time-budget 180
