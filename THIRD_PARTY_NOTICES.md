@@ -67,8 +67,11 @@ the authors' solver are fetched at runtime, not redistributed in our source or w
   The pinned checkout does not declare a blanket license for the hand or solver.
   This repository's Apache-2.0 license does not relicense them.
 
-The example preview is an original plot of the five simulated fingertip force
-histories. It contains no hand geometry, object scans, textures, or upstream imagery.
+The preview is a Newton OpenGL screenshot of the running sample in `--proxy-hand`
+mode. It renders the YCB `013_apple` scan and texture credited above with Newton
+lighting. The hand is drawn with procedural primitives at simulated joint and pad
+positions; no Revo3 hand or gel meshes, hand textures, or upstream video frames
+are depicted.
 
 ## Dependencies
 

@@ -11,6 +11,7 @@ import pytest
 import warp as wp
 from PIL import Image
 
+from examples.multiphysics.revo3_ycb_tactile_grasp.dynamics import FINGERS
 from examples.multiphysics.revo3_ycb_tactile_grasp.visuals import Visuals
 
 
@@ -18,7 +19,21 @@ def test_null_never_requests_geometry():
     Visuals(newton.viewer.ViewerNull(), session=None, device="cpu").render()
 
 
-def test_usd_snapshot_preserves_winding_uvs_and_deformation(tmp_path, monkeypatch):
+@pytest.fixture
+def scan(tmp_path, monkeypatch):
+    folder = tmp_path / "013_fixture"
+    folder.mkdir()
+    (folder / "textured.obj").write_text(
+        "mtllib scan.mtl\nusemtl scan\nv 0 0 0\nv .01 0 0\nv 0 .01 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n"
+    )
+    (folder / "scan.mtl").write_text("newmtl scan\nmap_Kd texture_map.png\n")
+    texture = folder / "texture_map.png"
+    Image.new("RGB", (2, 2), "red").save(texture)
+    monkeypatch.setitem(sys.modules, "revo3_grasp.paths", SimpleNamespace(HAND=tmp_path, YCB=tmp_path))
+    return folder
+
+
+def test_usd_snapshot_preserves_winding_uvs_and_deformation(tmp_path, monkeypatch, scan):
     pytest.importorskip("pxr")
     from pxr import Usd, UsdGeom, UsdShade
 
@@ -32,22 +47,13 @@ def test_usd_snapshot_preserves_winding_uvs_and_deformation(tmp_path, monkeypatc
         **{f"verts/{n}": points for n in (name, rubber)},
         **{f"faces/{n}": faces for n in (name, rubber)},
     )
-    folder = tmp_path / "013_fixture"
-    folder.mkdir()
-    (folder / "textured.obj").write_text(
-        "mtllib scan.mtl\nusemtl scan\nv 0 0 0\nv .01 0 0\nv 0 .01 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n"
-    )
-    (folder / "scan.mtl").write_text("newmtl scan\nmap_Kd texture_map.png\n")
-    texture = folder / "texture_map.png"
-    Image.new("RGB", (2, 2), "red").save(texture)
-    monkeypatch.setitem(sys.modules, "revo3_grasp.paths", SimpleNamespace(HAND=tmp_path, YCB=tmp_path))
     monkeypatch.setitem(sys.modules, "revo3_grasp.synergy", SimpleNamespace(FINGERS=("index",)))
 
     # Reflection plus a quarter turn: passing this matrix straight to a
     # quaternion conversion either fails or points the link the wrong way.
     pose = np.array([[0, -1, 0, 0.03], [-1, 0, 0, 0.02], [0, 0, 1, 0.11], [0, 0, 0, 1.0]])
     session = SimpleNamespace(
-        object_id=folder.name,
+        object_id=scan.name,
         object_to_world=np.eye(4),
         link_poses=lambda: {name: pose, rubber: pose},
         gel_surface=lambda finger: (np.array([3, 1, 2]), faces),
@@ -89,5 +95,44 @@ def test_usd_snapshot_preserves_winding_uvs_and_deformation(tmp_path, monkeypatc
     shader = material.ComputeSurfaceSource()[0]
     sampler = shader.GetInput("diffuseColor").GetConnectedSource()[0]
     bound_texture = sampler.GetInput("file").Get()
-    assert Path(bound_texture.resolvedPath) == texture
+    assert Path(bound_texture.resolvedPath) == scan / "texture_map.png"
     assert UsdGeom.Camera.Get(stage, "/root/GraspView")
+
+
+def test_proxy_hand_uses_joint_poses_and_pad_centers(tmp_path, scan):
+    pytest.importorskip("pxr")
+    from pxr import Usd, UsdGeom
+
+    poses = {"right_palm": np.eye(4)}
+    for i, finger in enumerate(FINGERS):
+        for j, joint in enumerate(("CMP" if finger == "thumb" else "MPR", "MCP", "PIP", "DIP")):
+            pose = np.eye(4)
+            pose[:3, 3] = (0, i * 0.02, j * 0.02)
+            poses[f"right_{finger}_{joint}_link"] = pose
+    positions = np.arange(30, dtype=float).reshape(10, 3) / 1000
+    ranges = {f: slice(2 * i, 2 * i + 2) for i, f in enumerate(FINGERS)}
+    # No links.npz or gel surface mesh is supplied to this renderer.
+    session = SimpleNamespace(
+        object_id=scan.name, object_to_world=np.eye(4), link_poses=lambda: poses, positions=positions, ranges=ranges
+    )
+    output = tmp_path / "proxy.usdc"
+    with wp.ScopedDevice("cpu"):
+        viewer = newton.viewer.ViewerUSD(str(output), fps=30)
+        try:
+            visuals = Visuals(viewer, session, "cpu", proxy_hand=True)
+            for frame in range(2):
+                positions[:, 0] += 0.001
+                poses["right_thumb_MCP_link"][0, 3] += 0.002
+                viewer.begin_frame(frame / 30)
+                visuals.render()
+                viewer.end_frame()
+        finally:
+            viewer.close()
+    stage = Usd.Stage.Open(str(output))
+    assert stage.GetPrimAtPath("/root/object/ycb_013_fixture/instance_0")
+    assert not stage.GetPrimAtPath("/root/hand") and not stage.GetPrimAtPath("/root/gels")
+    pads = UsdGeom.PointInstancer.Get(stage, "/root/proxy/pads").GetPositionsAttr()
+    joints = UsdGeom.PointInstancer.Get(stage, "/root/proxy/joints").GetPositionsAttr()
+    np.testing.assert_allclose(pads.Get(1), [positions[ranges[f]].mean(axis=0) for f in FINGERS], atol=1e-8)
+    assert not np.array_equal(pads.Get(0), pads.Get(1))
+    assert not np.array_equal(joints.Get(0), joints.Get(1))

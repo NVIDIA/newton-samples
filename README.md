@@ -69,7 +69,7 @@ Choose a sample below for launch instructions, configuration, and validation.
     </td>
     <td align="center" width="33%">
       <a href="examples/multiphysics/revo3_ycb_tactile_grasp/README.md">
-        <img width="100%" src="examples/multiphysics/revo3_ycb_tactile_grasp/images/preview.png" alt="Simulated contact force over time for the five fingertips grasping a YCB apple">
+        <img width="100%" src="examples/multiphysics/revo3_ycb_tactile_grasp/images/preview.png" alt="Newton grasp simulation with a procedural hand holding a textured YCB apple">
       </a>
     </td>
   </tr>

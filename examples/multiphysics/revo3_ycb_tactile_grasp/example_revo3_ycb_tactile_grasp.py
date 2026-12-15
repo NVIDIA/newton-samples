@@ -22,13 +22,16 @@ class Example:
             raise ValueError("The authors' FEM/IPC solver needs an NVIDIA GPU. Select --device cuda:0.")
         prepare_source(args.original_assets)
         self.grasp = Grasp(args.object, str(device))
-        self.visuals = Visuals(viewer, self.grasp.session, device)
+        self.visuals = Visuals(viewer, self.grasp.session, device, proxy_hand=args.proxy_hand)
 
     @staticmethod
     def create_parser():
         parser = examples.create_parser()
         parser.set_defaults(num_frames=NUM_FRAMES)
         parser.add_argument("--object", choices=OBJECTS, default="013_apple", help="YCB scan and matching grasp plan")
+        parser.add_argument(
+            "--proxy-hand", action="store_true", help="Draw joints and pad centers instead of hand meshes"
+        )
         parser.add_argument(
             "--original-assets", type=Path, help="Local pinned author checkout (default: download once)"
         )

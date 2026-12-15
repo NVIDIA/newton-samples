@@ -8,6 +8,8 @@ import numpy as np
 import warp as wp
 from scipy.spatial.transform import Rotation
 
+from . import dynamics
+
 # RGB, roughness, metallic. The upstream link archive contains triangle soup
 # without material bindings; distinguish metal housings from the rubber pads.
 _SILVER = (0.65, 0.70, 0.75), 0.43, 0.30
@@ -37,10 +39,11 @@ def _appearance(name):
 class Visuals:
     """Log immutable rigid prototypes, FK instance poses, and world-space FEM surfaces."""
 
-    def __init__(self, viewer, session, device):
+    def __init__(self, viewer, session, device, *, proxy_hand=False):
         self.viewer = viewer
         self.session = session
         self.device = device
+        self.proxy_hand = proxy_hand
         self._first = True
 
     def _array(self, data, dtype):
@@ -107,9 +110,8 @@ class Visuals:
         xyzw = Rotation.from_matrix(rotations).as_quat()
         return self._array(np.column_stack((poses[:, :3, 3], xyzw)), wp.transform)
 
-    def _initialize(self, poses):
-        import trimesh
-        from revo3_grasp.paths import HAND, YCB
+    def _initialize_hand(self, poses):
+        from revo3_grasp.paths import HAND
         from revo3_grasp.synergy import FINGERS
 
         self.links = {}
@@ -122,6 +124,15 @@ class Visuals:
                 points, inverse = np.unique(links[f"verts/{name}"], axis=0, return_inverse=True)
                 faces = inverse.reshape(-1)[links[f"faces/{name}"]]
                 self.links[name] = self._prototype(name, points, faces, poses[name], _appearance(name))
+
+        self.gels = {}
+        for finger in FINGERS:
+            used, faces = self.session.gel_surface(finger)
+            self.gels[finger] = used, faces, self._array(faces.ravel(), wp.int32)
+
+    def _initialize(self, poses):
+        import trimesh
+        from revo3_grasp.paths import YCB
 
         folder = YCB / self.session.object_id
         mesh = trimesh.load_mesh(folder / "textured.obj", process=False)
@@ -140,11 +151,54 @@ class Visuals:
         # All six upstream grasps hold the object at a prescribed, fixed pose.
         self._instance(f"/object/{name}", name, self._transforms([pose], [sign]), _SCAN, textured=True)
 
-        self.gels = {}
-        for finger in FINGERS:
-            used, faces = self.session.gel_surface(finger)
-            self.gels[finger] = used, faces, self._array(faces.ravel(), wp.int32)
+        if self.proxy_hand:
+            self.viewer.log_geo("/geometry/bone", newton.GeoType.CYLINDER, (1.0, 1.0), 0.0, True, hidden=True)
+        else:
+            self._initialize_hand(poses)
         self._set_camera()
+
+    def _render_proxy_hand(self, poses):
+        # Only joint origins and one centroid per simulated pad enter the drawing.
+        # The primitives are display glyphs, not collision shapes or FEM surfaces.
+        joints, pads, bones, scales = [], [], [], []
+        for finger in dynamics.FINGERS:
+            base = "CMP" if finger == "thumb" else "MPR"
+            chain = [poses[f"right_{finger}_{joint}_link"][:3, 3] for joint in (base, "MCP", "PIP", "DIP")]
+            pad = self.session.positions[self.session.ranges[finger]].mean(axis=0)
+            joints.extend(chain)
+            pads.append(pad)
+            for a, b in zip(chain, [*chain[1:], pad], strict=True):
+                direction = b - a
+                length = np.linalg.norm(direction)
+                if length > 1e-8:
+                    rot = wp.quat_between_vectors(wp.vec3(0, 0, 1), wp.vec3(*(direction / length)))
+                    bones.append(wp.transform((a + b) * 0.5, rot))
+                    scales.append((0.0065, 0.0065, length * 0.5))
+        palm = poses["right_palm"]
+        self.viewer.log_shapes(
+            "/proxy/palm",
+            newton.GeoType.BOX,
+            (0.012, 0.042, 0.042),
+            self._transforms([palm], [1]),
+            colors=self._array([(0.23, 0.36, 0.45)], wp.vec3),
+        )
+        self.viewer.log_instances(
+            "/proxy/bones",
+            "/geometry/bone",
+            self._array(bones, wp.transform),
+            self._array(scales, wp.vec3),
+            self._array([(0.52, 0.70, 0.78)] * len(bones), wp.vec3),
+            None,
+        )
+        self.viewer.log_points(
+            "/proxy/joints",
+            self._array(joints, wp.vec3),
+            radii=0.0072,
+            colors=self._array([(0.30, 0.46, 0.55)] * len(joints), wp.vec3),
+        )
+        self.viewer.log_points(
+            "/proxy/pads", self._array(pads, wp.vec3), radii=0.009, colors=self._array([_GEL] * len(pads), wp.vec3)
+        )
 
     def _set_camera(self):
         # Look across the palm from the thumb side. All six scans and the
@@ -186,6 +240,10 @@ class Visuals:
         poses = self.session.link_poses()
         if self._first:
             self._initialize(poses)
+        if self.proxy_hand:
+            self._render_proxy_hand(poses)
+            self._first = False
+            return
         transforms = self._transforms([poses[name] for name in self.links], list(self.links.values()))
         for i, name in enumerate(self.links):
             self._instance(f"/hand/{name}", name, transforms[i : i + 1], _appearance(name))

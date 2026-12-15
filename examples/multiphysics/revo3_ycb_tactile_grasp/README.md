@@ -2,15 +2,17 @@
 
 [Back to Newton Samples](../../../README.md#examples) · [Source](example_revo3_ycb_tactile_grasp.py)
 
-![Five fingertip contact forces rise during the apple grasp, remain loaded during hold, and fall on release.](images/preview.png)
+![Newton simulation during the hold phase: a jointed proxy hand closes around the textured YCB apple, with orange markers at the five fingertip pads.](images/preview.png)
 
 The Revo3 right hand closes around one of six objects, squeezes, holds, and releases.
 The five fingertip gels are simulated volumes (7,756 nodes and 26,546 tetrahedra),
 not animated surface meshes. The authors' Warp FEM/IPC solver computes their deformation,
 friction and contact forces using Newton model and state containers. Finger motion is
 prescribed; the object stays fixed, as in the original demonstration. This is a
-tactile squeeze, not a pick-and-lift task. The preview plots the simulated contact
-force in newtons for each fingertip across all 81 steps of the apple grasp.
+tactile squeeze, not a pick-and-lift task. The preview is frame 44 (hold) from a
+Newton OpenGL run. The proxy hand follows the live joint poses; orange spheres mark
+the centers of the simulated pads. The apple is rendered from the
+[YCB scan (Calli et al., CC BY 4.0)](../../../THIRD_PARTY_NOTICES.md#revo3-ycb-tactile-grasp).
 
 ## Run
 
@@ -20,6 +22,10 @@ From the repository root, with an NVIDIA CUDA GPU and Git installed:
 uv sync --locked --dev --python 3.12
 uv run --locked -m examples revo3_ycb_tactile_grasp --device cuda:0 --object 013_apple --viewer gl
 ```
+
+Add `--proxy-hand` for the view shown in the preview. Without it the viewer
+displays the detailed hand links and deforming gel surfaces. Both views use the
+same simulation and object scan; only the hand's display geometry changes.
 
 On a remote Linux machine, run and validate a complete grasp without opening a window:
 
