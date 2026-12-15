@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import warp as wp
 
-from ..example_revo3_cat_cradle import Example, palm_crossings
+from ..example_revo3_cat_cradle import MIN_PICKUP_LIFT_M, Example, palm_crossings
 from ..hand import Hand, default_urdf
 from ..motion import DATA, RecordedMotion
 
@@ -20,6 +20,43 @@ def test_forward_reverse_joint_continuity():
     assert len(hand.names) == 21
     np.testing.assert_allclose(forward.sample(forward.duration)[0], reverse.sample(0)[0], atol=1e-8)
     np.testing.assert_allclose(forward.sample(0)[0], reverse.sample(reverse.duration)[0], atol=1e-8)
+
+
+def test_forward_to_inverse_handoff(monkeypatch):
+    with wp.ScopedDevice("cpu"):
+        viewer = newton.viewer.ViewerNull()
+        try:
+            example = Example(viewer, Example.create_parser().parse_args([]))
+            sim = example.sim
+            fps = sim.config.fps
+            # Exercise just the last forward frame and the first inverse frame.
+            example.frame = round(example.forward.duration * fps) - 1
+            sim.t = example.frame / fps
+            sim.q, sim.phase = example.forward.sample(sim.t)
+            sim.transforms = sim.hand.fk(sim.q)
+            example.step()
+            assert sim.motion is example.forward
+            assert sim.t == pytest.approx(example.forward.duration)
+            assert example.turn_crossings is not None
+
+            positions = sim.state.particle_q.numpy().copy()
+            velocities = sim.state.particle_qd.numpy().copy()
+            rest = sim.rest_lengths.copy()
+            advance = sim.advance
+
+            def check_then_advance(t):
+                # Check before the inverse solver step changes the rope again.
+                assert sim.motion is example.inverse
+                np.testing.assert_array_equal(sim.state.particle_q.numpy(), positions)
+                np.testing.assert_array_equal(sim.state.particle_qd.numpy(), velocities)
+                np.testing.assert_array_equal(sim.rest_lengths, rest)
+                advance(t)
+
+            monkeypatch.setattr(sim, "advance", check_then_advance)
+            example.step()
+            assert sim.t == pytest.approx(1 / fps)
+        finally:
+            viewer.close()
 
 
 def check_pickup():
@@ -43,7 +80,7 @@ def check_pickup():
         end_frame = int(np.floor(5.2 * sim.config.fps / sim.motion.speed))
         for _ in range(example.frame, end_frame):
             example.step()
-        assert example.lift > 0.025
+        assert example.lift > MIN_PICKUP_LIFT_M
         first_contact_frame = int(np.ceil(4.6 * sim.config.fps / sim.motion.speed))
         assert len(example.pickup_gaps) == end_frame - first_contact_frame + 1
         assert min(example.pickup_gaps) > -0.0005

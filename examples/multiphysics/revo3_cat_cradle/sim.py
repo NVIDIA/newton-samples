@@ -164,7 +164,6 @@ class Simulation:
         self.state = self.model.state()
         self.next = self.model.state()
         self.control = self.model.control()
-        self.contact_peak = 0
 
     @staticmethod
     def as_warp(t):
@@ -202,11 +201,9 @@ class Simulation:
             count = int(self.contacts.soft_contact_count.numpy()[0])
             if count > self.contact_capacity:
                 raise RuntimeError("Soft contact buffer overflow; increase contact_capacity")
-            self.contact_peak = max(self.contact_peak, count)
             self.solver.step(self.state, self.next, self.control, self.contacts, dt)
             self.state, self.next = self.next, self.state
         self.t = end_time if move else self.t
-        self.contact_peak = max(self.contact_peak, int(self.contacts.soft_contact_count.numpy()[0]))
 
     def update_rest_lengths(self, dt):
         c = self.config

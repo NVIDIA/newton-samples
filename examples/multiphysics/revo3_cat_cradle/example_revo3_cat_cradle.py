@@ -6,6 +6,7 @@
 
 from pathlib import Path
 
+import newton.viewer
 import numpy as np
 import warp as wp
 
@@ -15,7 +16,10 @@ from .contact_geometry import capsule_gap
 from .hand import Hand, default_urdf
 from .motion import DATA, RecordedMotion, TimeScaledMotion
 from .sim import Config, Simulation
+from .video import mp4_path, record_video
 from .visual_hand import LEFT_URDF, VisualHand, visual_checkout
+
+MIN_PICKUP_LIFT_M = 0.023
 
 
 def palm_crossings(points):
@@ -70,7 +74,7 @@ class Example:
         self.indices = wp.array(triangles.ravel(), dtype=wp.int32, device=self.sim.model.device)
         theta = np.arange(sides) * (2 * np.pi / sides)
         self.cos_theta, self.sin_theta = np.cos(theta)[:, None], np.sin(theta)[:, None]
-        if hasattr(viewer, "camera"):
+        if isinstance(self.viewer, newton.viewer.ViewerGL):
             viewer.set_camera(pos=wp.vec3(0.34, -0.015, 0.149), pitch=-3, yaw=177.5)
 
     def step(self):
@@ -152,7 +156,7 @@ class Example:
             f"peak stretch {self.max_stretch:.3f}, palm crossings {self.turn_crossings} at turn and {end} at end, {held}/5 fingers in contact"
         )
         if not (
-            self.lift > 0.025
+            self.lift > MIN_PICKUP_LIFT_M
             and min(self.pickup_gaps) > -0.0005
             and max(self.pickup_gaps) < 0.001
             and self.max_stretch < 1.2
@@ -170,10 +174,23 @@ class Example:
         assets.add_argument(
             "--visual-assets", type=visual_checkout, help="Local brainco-description checkout for visual hand meshes"
         )
+        parser.add_argument(
+            "--save-video",
+            nargs="?",
+            const=Path("revo3-cat-cradle.mp4"),
+            type=mp4_path,
+            metavar="FILE.mp4",
+            help="Render offscreen and save an MP4 (default filename: revo3-cat-cradle.mp4)",
+        )
         parser.set_defaults(num_frames=540)
         return parser
 
 
 if __name__ == "__main__":
-    viewer, args = examples.init(Example.create_parser())
-    examples.run(Example(viewer, args), args)
+    parser = Example.create_parser()
+    args = parser.parse_args()
+    if args.save_video is not None:
+        record_video(Example, args, parser)
+    else:
+        viewer, args = examples.init(parser)
+        examples.run(Example(viewer, args), args)

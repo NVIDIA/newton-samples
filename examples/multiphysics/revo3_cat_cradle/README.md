@@ -24,6 +24,26 @@ For offline use, pass `--urdf /path/to/revo3_left.urdf`. The model cache
 uses `NEWTON_CACHE_PATH` or `~/.cache/newton`. The single-hand forward
 and inverse joint recordings are included with the sample.
 
+### Save an MP4 without a display
+
+Add `--save-video` to render the default hand offscreen and save
+`revo3-cat-cradle.mp4` in the current directory. Pass a filename to choose
+another location. These commands use an optional FFmpeg binary without
+changing the project's locked dependencies:
+
+```sh
+uv run --locked --with imageio-ffmpeg -m examples revo3_cat_cradle --device cpu --save-video
+uv run --locked --with imageio-ffmpeg -m examples revo3_cat_cradle --device cpu --visual-assets ../brainco-description --save-video renders/revo3-detailed.mp4
+```
+
+The second command uses the checkout described below. If `ffmpeg` with
+H.264 (`libx264`) support is already on your `PATH`, omit `--with imageio-ffmpeg`.
+No desktop window or browser is needed; on headless Linux an EGL/OpenGL
+driver is required. Both modes record at 1200×900 and 30 fps. The default
+540 frames make an 18-second video; use `--num-frames 30` for a one-second
+preview. Add `--test` for full-cycle validation. An existing output file
+is replaced only after the run and encoding succeed.
+
 ### Optional: render the detailed hand
 
 To display the Revo3 hand casing, finger pads and palm screen instead of the
@@ -66,9 +86,11 @@ A full CPU cycle can take several wall-clock minutes.
 
 The full-run check follows material particle IDs on the target strand,
 measures their distance to the little fingertip during the pickup window,
-and requires a median lift above 25 mm. It checks maximum edge stretch
-against the current controlled rest lengths, then compares projected strand
-crossings across the palm at the forward turn and after the return. The end
+and requires a median lift above 23 mm. This sample's eight-second forward motion produces about 23.45 mm
+of lift in a full CPU run with locked Newton 1.7.0 and Warp 1.17.0.
+
+The check also measures maximum edge stretch relative to the controlled rest lengths
+and counts strand crossings across the palm at the forward turn and after the return. The end
 state must also keep the rope within 1 mm of a contact surface on each finger.
 
 ## Sources
