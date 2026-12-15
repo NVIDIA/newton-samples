@@ -71,4 +71,9 @@ The example reads BrainCo's [Revo3 left hand description at 6db7e2e](https://git
 at runtime. BrainCo retains the rights to the description. The fixed revision
 has no identified standalone asset license. The sample package contains the
 Apache-licensed motion records and collision-proxy code. The URDF is fetched
-separately, and no BrainCo meshes are required.
+separately in default mode, which does not require BrainCo meshes.
+The optional `--visual-assets` mode reads visual meshes, URDF material colors,
+and the palm-screen texture from a user-provided checkout of the same revision.
+These assets are not bundled in this repository or its package. See
+[BrainCo's license information](https://github.com/BrainCoTech/brainco-description/blob/6db7e2ed1d864ee0a3ab6ff62d43a303787137f6/README.md#license)
+for the upstream terms.

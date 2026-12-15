@@ -7,8 +7,8 @@ motion. The 21 joints follow recorded commands, including the little-finger
 pickup correction. Newton XPBD solves the rope using dynamic particles,
 stretch and bend springs, fingertip contact, friction and self-contact. An
 ideal active take-up controller adjusts spring rest lengths from strain.
-The rope slides freely around the fingers. The viewer shows the collision
-proxies and the simulated strand.
+The rope slides freely around the fingers. The default viewer and the preview
+above show the collision proxies and the simulated strand.
 
 ## Run
 
@@ -23,6 +23,35 @@ The first run downloads a checksum-verified left-hand URDF from BrainCo.
 For offline use, pass `--urdf /path/to/revo3_left.urdf`. The model cache
 uses `NEWTON_CACHE_PATH` or `~/.cache/newton`. The single-hand forward
 and inverse joint recordings are included with the sample.
+
+### Optional: render the detailed hand
+
+To display the Revo3 hand casing, finger pads and palm screen instead of the
+collision proxies, download the [pinned BrainCo description](https://github.com/BrainCoTech/brainco-description/tree/6db7e2ed1d864ee0a3ab6ff62d43a303787137f6/revo3_system)
+to a **sibling directory**. From the `newton-samples` root, run once:
+
+```sh
+git clone --filter=blob:none --no-checkout https://github.com/BrainCoTech/brainco-description.git ../brainco-description
+git -C ../brainco-description sparse-checkout init --cone
+git -C ../brainco-description sparse-checkout set revo3_system/urdf revo3_system/meshes/hands/visual/left revo3_system/meshes/hands/visual/textures
+git -C ../brainco-description checkout --detach 6db7e2ed1d864ee0a3ab6ff62d43a303787137f6
+```
+
+Then run the interactive viewer, or export USD without a display:
+
+```sh
+uv run --locked -m examples revo3_cat_cradle --device cpu --viewer gl --visual-assets ../brainco-description
+uv run --locked -m examples revo3_cat_cradle --device cpu --viewer usd --visual-assets ../brainco-description --output-path revo3-visual.usda
+```
+
+Pass the **checkout root** to `--visual-assets`, not the `urdf` or `meshes` folder.
+This mode works offline after download: it reads the left-hand URDF, its 57 visual
+meshes, named material colors and palm-screen texture from the checkout. Keep the
+texture available when opening the exported USD. No separate material download
+is needed; this is the URDF appearance, not the upstream studio lighting or
+RevoBench silver shader. The meshes follow the simulated joint poses for display
+only. Rope contact still uses the same capsules and palm box. `--urdf` remains
+available for offline proxy mode; use one flag or the other.
 
 ## What to look for
 

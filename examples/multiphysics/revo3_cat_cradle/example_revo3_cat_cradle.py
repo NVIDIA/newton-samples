@@ -15,6 +15,7 @@ from .contact_geometry import capsule_gap
 from .hand import Hand, default_urdf
 from .motion import DATA, RecordedMotion, TimeScaledMotion
 from .sim import Config, Simulation
+from .visual_hand import LEFT_URDF, VisualHand, visual_checkout
 
 
 def palm_crossings(points):
@@ -44,7 +45,11 @@ def palm_crossings(points):
 class Example:
     def __init__(self, viewer, args):
         self.viewer = viewer
-        self.sim = Simulation(Hand(args.urdf or default_urdf()), Config(device=str(wp.get_device())))
+        urdf = args.visual_assets / LEFT_URDF if args.visual_assets is not None else args.urdf or default_urdf()
+        hand = Hand(urdf)
+        device = wp.get_device()
+        self.visual_hand = VisualHand(urdf, device) if args.visual_assets is not None else None
+        self.sim = Simulation(hand, Config(device=str(device)))
         self.forward = self.sim.motion
         reverse = RecordedMotion(self.sim.hand, DATA / "inverse_motion.json")
         self.inverse = TimeScaledMotion(reverse, reverse.duration / self.sim.config.command_seconds)
@@ -53,7 +58,7 @@ class Example:
         self.pickup_gaps = []
         self.lift = None
         self.turn_crossings = None
-        viewer.set_model(self.sim.model)
+        viewer.set_model(self.visual_hand.model if self.visual_hand is not None else self.sim.model)
         viewer.show_particles = viewer.show_springs = False
         # An eight-sided tube follows the closed particle chain at its physical radius.
         sides = 8
@@ -99,7 +104,11 @@ class Example:
 
     def render(self):
         self.viewer.begin_frame(self.frame / self.sim.config.fps)
-        self.viewer.log_state(self.sim.state)
+        if self.visual_hand is None:
+            self.viewer.log_state(self.sim.state)
+        else:
+            self.visual_hand.update(self.sim.transforms)
+            self.viewer.log_state(self.visual_hand.state)
         points = self.sim.state.particle_q.numpy()
         tangent = np.roll(points, -1, axis=0) - np.roll(points, 1, axis=0)
         tangent /= np.maximum(np.linalg.norm(tangent, axis=1, keepdims=True), 1e-10)
@@ -156,7 +165,11 @@ class Example:
     @staticmethod
     def create_parser():
         parser = examples.create_parser()
-        parser.add_argument("--urdf", type=Path, help="Path to BrainCo's revo3_left.urdf for offline execution")
+        assets = parser.add_mutually_exclusive_group()
+        assets.add_argument("--urdf", type=Path, help="Path to BrainCo's revo3_left.urdf for offline proxy-hand mode")
+        assets.add_argument(
+            "--visual-assets", type=visual_checkout, help="Local brainco-description checkout for visual hand meshes"
+        )
         parser.set_defaults(num_frames=540)
         return parser
 
