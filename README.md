@@ -67,7 +67,11 @@ Choose a sample below for launch instructions, configuration, and validation.
         <img width="100%" src="examples/multiphysics/industrial_lamination/images/preview.jpg" alt="UR5e robot applying laminate to a curved windshield with a deformable roller">
       </a>
     </td>
-    <td width="33%"></td>
+    <td align="center" width="33%">
+      <a href="examples/multiphysics/tabechef_kitchen/README.md">
+        <img width="100%" src="examples/multiphysics/tabechef_kitchen/images/preview.png" alt="Franka FR3 using its gripper to open a passive lid on a kitchen worktop">
+      </a>
+    </td>
   </tr>
   <tr>
     <td align="center" width="33%">
@@ -76,7 +80,9 @@ Choose a sample below for launch instructions, configuration, and validation.
     <td align="center" width="33%">
       <a href="examples/multiphysics/industrial_lamination/README.md">Industrial Lamination</a>
     </td>
-    <td width="33%"></td>
+    <td align="center" width="33%">
+      <a href="examples/multiphysics/tabechef_kitchen/README.md">TabeChef Kitchen: Franka OpenBox</a>
+    </td>
   </tr>
 </table>
 

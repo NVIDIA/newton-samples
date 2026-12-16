@@ -78,8 +78,12 @@ class _ExampleBrowser:
                                 self.switch_target = module_path
                         imgui.tree_pop()
 
-        self.callback = _browser_ui
-        viewer.register_ui_callback(_browser_ui, position="panel")
+        if isinstance(viewer, newton.viewer.ViewerViser):
+            # Viser uses a native dropdown, not the ImGui tree widgets used by GL.
+            viewer._configure_example_browser(self._tree, lambda path: setattr(self, "switch_target", path))
+        else:
+            self.callback = _browser_ui
+            viewer.register_ui_callback(_browser_ui, position="panel")
         if hasattr(viewer, "set_reset_callback"):
             viewer.set_reset_callback(lambda: setattr(self, "_reset_requested", True))
 
