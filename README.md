@@ -67,7 +67,11 @@ Choose a sample below for launch instructions, configuration, and validation.
         <img width="100%" src="examples/multiphysics/industrial_lamination/images/preview.jpg" alt="UR5e robot applying laminate to a curved windshield with a deformable roller">
       </a>
     </td>
-    <td width="33%"></td>
+    <td align="center" width="33%">
+      <a href="examples/multiphysics/revo3_ycb_tactile_grasp/README.md">
+        <img width="100%" src="examples/multiphysics/revo3_ycb_tactile_grasp/images/preview.png" alt="Simulated right hand with gray capsule fingers holding a textured YCB apple">
+      </a>
+    </td>
   </tr>
   <tr>
     <td align="center" width="33%">
@@ -76,7 +80,9 @@ Choose a sample below for launch instructions, configuration, and validation.
     <td align="center" width="33%">
       <a href="examples/multiphysics/industrial_lamination/README.md">Industrial Lamination</a>
     </td>
-    <td width="33%"></td>
+    <td align="center" width="33%">
+      <a href="examples/multiphysics/revo3_ycb_tactile_grasp/README.md">Revo3 YCB Tactile Grasp</a>
+    </td>
   </tr>
 </table>
 
