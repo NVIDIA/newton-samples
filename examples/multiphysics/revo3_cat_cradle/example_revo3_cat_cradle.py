@@ -12,7 +12,7 @@ import warp as wp
 
 import examples
 
-from .contact_geometry import capsule_gap
+from .contact_geometry import FINGERS, SEGMENTS, capsule_gap
 from .hand import Hand, default_urdf
 from .motion import DATA, RecordedMotion, TimeScaledMotion
 from .sim import Config, Simulation
@@ -51,9 +51,8 @@ class Example:
         self.viewer = viewer
         urdf = args.visual_assets / LEFT_URDF if args.visual_assets is not None else args.urdf or default_urdf()
         hand = Hand(urdf)
-        device = wp.get_device()
-        self.visual_hand = VisualHand(urdf, device) if args.visual_assets is not None else None
-        self.sim = Simulation(hand, Config(device=str(device)))
+        self.sim = Simulation(hand, Config())
+        self.visual_hand = VisualHand(urdf, self.sim.model.device) if args.visual_assets is not None else None
         self.forward = self.sim.motion
         reverse = RecordedMotion(self.sim.hand, DATA / "inverse_motion.json")
         self.inverse = TimeScaledMotion(reverse, reverse.duration / self.sim.config.command_seconds)
@@ -146,9 +145,9 @@ class Example:
                     segment,
                     self.sim.config.radius,
                 )
-                for segment in ("MCP", "PIP", "DIP")
+                for segment in SEGMENTS
             )
-            for finger in ("thumb", "index", "middle", "ring", "little")
+            for finger in FINGERS
         ]
         held = sum(abs(gap) < 0.001 for gap in gaps)
         print(

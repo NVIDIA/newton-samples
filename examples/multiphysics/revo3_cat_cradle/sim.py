@@ -11,9 +11,9 @@ import numpy as np
 import warp as wp
 from scipy.spatial.transform import Rotation
 
-from .contact_geometry import clear_initial_intersections, finger_capsule
+from .contact_geometry import FINGERS, SEGMENTS, clear_initial_intersections, finger_capsule
 from .motion import PickupMotion, RecordedMotion, TimeScaledMotion
-from .rope import build_rope, site_positions, wrap_sites
+from .rope import build_rope
 from .rope_solver import RopeSolverXPBD
 from .tension import adjust_lengths, tensioned_lengths
 
@@ -38,7 +38,7 @@ class Config:
     rope_length_m: float = 0.4417950868606567
     bend_stiffness: float = 0.002
     gravity: float = -9.81
-    device: str = "cpu"
+    device: str | None = None  # Use Warp's current device (CUDA by default when available).
 
     def __post_init__(self):
         if not np.isfinite(self.adaptive_tension_n) or self.adaptive_tension_n < 0:
@@ -68,34 +68,18 @@ class Simulation:
         self.t = 0.0
         self.q, self.phase = self.motion.sample(0)
         self.transforms = self.hand.fk(self.q)
-        # These sites only construct the initial loop; they are never tracked.
-        initial_sites = site_positions(self.transforms, wrap_sites(self.hand.side, c.radius))
-        span_lengths = np.linalg.norm(np.roll(initial_sites, -1, axis=0) - initial_sites, axis=1)
-        free_spans = np.arange(2, 15, 3)
-        # Budget the sampled half-circle lengths, not their shorter chords;
-        # otherwise moving the wraps rearward creates artificial free-span sag.
-        wrap_length = sum(
-            np.pi * (finger_capsule(finger, "DIP", self.hand.side)[2] + c.radius + 0.00015)
-            for finger in ("thumb", "index", "middle", "ring", "little")
+        p, _, _ = build_rope(
+            self.transforms, c.spacing, self.hand.side, rope_radius=c.radius, loop_length=c.rope_length_m
         )
-        requested_length = c.rope_length_m
-        if not np.isfinite(requested_length) or requested_length <= wrap_length:
-            raise ValueError(f"rope length must exceed the initial wrap length ({wrap_length:.4f} m)")
-        span_lengths[free_spans] *= (requested_length - wrap_length) / span_lengths[free_spans].sum()
-        p, _, _ = build_rope(self.transforms, c.spacing, self.hand.side, span_lengths, c.radius)
         p = clear_initial_intersections(p, self.transforms, self.hand.side, c.radius)
         self.initial_positions = p.copy()
-        self.rest_lengths = np.linalg.norm(np.roll(p, -1, axis=0) - p, axis=1)
-        # Fixed mode keeps this material budget. Active mode initializes and
-        # updates rest lengths from rope strain, with no hand-position target.
-        self.rest_lengths *= requested_length / self.rest_lengths.sum()
+        material_edges = np.linalg.norm(np.roll(p, -1, axis=0) - p, axis=1)
         if c.adaptive_length:
             self.rest_lengths = tensioned_lengths(
-                np.linalg.norm(np.roll(p, -1, axis=0) - p, axis=1),
-                c.stretch_stiffness,
-                force=c.adaptive_tension_n,
-                take_up_m=c.adaptive_take_up_m,
+                material_edges, c.stretch_stiffness, force=c.adaptive_tension_n, take_up_m=c.adaptive_take_up_m
             ).astype(np.float32)
+        else:
+            self.rest_lengths = material_edges * (c.rope_length_m / material_edges.sum())
         self.initial_rest_lengths = self.rest_lengths.copy()
         self.proxy_links = []
         b = newton.ModelBuilder(gravity=(0.0, 0.0, c.gravity))
@@ -103,8 +87,8 @@ class Simulation:
         cfg.mu = c.friction
         # Proxies interact only with particles, never with each other.
         cfg.has_shape_collision = False
-        for finger in ("thumb", "index", "middle", "ring", "little"):
-            for segment in ("MCP", "PIP", "DIP"):
+        for finger in FINGERS:
+            for segment in SEGMENTS:
                 name = f"{self.hand.side}_{finger}_{segment}_link"
                 self.proxy_links.append(name)
                 body = b.add_body(xform=self.as_warp(self.transforms[name]), is_kinematic=True, label=name)
@@ -134,7 +118,6 @@ class Simulation:
             color=(0.25, 0.31, 0.38),
         )
         b.add_ground_plane(cfg=cfg)
-        material_edges = np.linalg.norm(np.roll(p, -1, axis=0) - p, axis=1)
         masses = c.rope_linear_density * (material_edges + np.roll(material_edges, 1)) / 2
         for point, mass in zip(p, masses):
             b.add_particle(point, (0.0, 0.0, 0.0), mass=float(mass), radius=c.radius)
@@ -147,7 +130,7 @@ class Simulation:
         for i in range(n):
             b.add_spring(i, (i + 2) % n, ke=c.bend_stiffness, kd=0.00001, control=0.0)
         self.model = b.finalize(device=c.device)
-        self.spring_rest_buffer = self.model.spring_rest_length.numpy().copy()
+        self.stretch_rest_lengths = self.model.spring_rest_length[:n]
         self.body_com_local = self.model.body_com.numpy().copy()
         self.model.soft_contact_mu = c.friction
         self.model.particle_adhesion = 0.0
@@ -164,38 +147,36 @@ class Simulation:
         self.state = self.model.state()
         self.next = self.model.state()
         self.control = self.model.control()
+        self.cuda_stepper = None
+        if self.model.device.is_cuda:
+            from .cuda_step import CudaFrameStepper
+
+            self.cuda_stepper = CudaFrameStepper(self)
 
     @staticmethod
     def as_warp(t):
         return wp.transform(t[:3, 3], Rotation.from_matrix(t[:3, :3]).as_quat())
 
-    @staticmethod
-    def body_kinematics(transforms, previous, local_com, dt):
-        """Compute link poses and velocities at each collider's center of mass."""
-        rotations = transforms[:, :3, :3]
-        old_rotations = previous[:, :3, :3]
-        com = np.einsum("nij,nj->ni", rotations, local_com) + transforms[:, :3, 3]
-        old_com = np.einsum("nij,nj->ni", old_rotations, local_com) + previous[:, :3, 3]
-        angular = Rotation.from_matrix(rotations @ old_rotations.transpose(0, 2, 1)).as_rotvec() / dt
-        poses = np.column_stack((transforms[:, :3, 3], Rotation.from_matrix(rotations).as_quat()))
-        velocities = np.column_stack(((com - old_com) / dt, angular))
-        return poses, velocities
-
     def advance(self, end_time, move=True):
         c = self.config
         dt = 1 / (c.fps * c.substeps)
-        for sub in range(c.substeps):
-            t = end_time - (c.substeps - sub - 1) * dt if move else self.t
-            self.q, self.phase = self.motion.sample(t)
-            previous = self.transforms
-            self.transforms = self.hand.fk(self.q)
-            current = np.array([self.transforms[name] for name in self.proxy_links])
-            old = np.array([previous[name] for name in self.proxy_links])
-            poses, velocities = self.body_kinematics(current, old, self.body_com_local[: len(self.proxy_links)], dt)
-            self.state.body_q.assign(np.asarray(poses, dtype=np.float32))
-            self.state.body_qd.assign(np.asarray(velocities, dtype=np.float32))
+        times = end_time - np.arange(c.substeps - 1, -1, -1) * dt if move else np.full(c.substeps, self.t)
+        self.q, self.phase, self.transforms, poses, velocities = self.hand.frame_kinematics(
+            self.motion, times, self.transforms, self.proxy_links, self.body_com_local[: len(self.proxy_links)], dt
+        )
+        if self.cuda_stepper is not None:
+            self.cuda_stepper.advance(self, poses, velocities, dt)
+        else:
+            self._advance_cpu(poses, velocities, dt)
+        if move:
+            self.t = end_time
+
+    def _advance_cpu(self, poses, velocities, dt):
+        for pose, velocity in zip(poses, velocities, strict=True):
+            self.state.body_q.assign(pose)
+            self.state.body_qd.assign(velocity)
             self.state.clear_forces()
-            if c.adaptive_length:
+            if self.config.adaptive_length:
                 self.update_rest_lengths(dt)
             self.pipeline.collide(self.state, self.contacts)
             count = int(self.contacts.soft_contact_count.numpy()[0])
@@ -203,7 +184,6 @@ class Simulation:
                 raise RuntimeError("Soft contact buffer overflow; increase contact_capacity")
             self.solver.step(self.state, self.next, self.control, self.contacts, dt)
             self.state, self.next = self.next, self.state
-        self.t = end_time if move else self.t
 
     def update_rest_lengths(self, dt):
         c = self.config
@@ -216,5 +196,4 @@ class Simulation:
             c.adaptive_take_up_m,
             force=c.adaptive_tension_n,
         )
-        self.spring_rest_buffer[: self.model.particle_count] = self.rest_lengths
-        self.model.spring_rest_length.assign(self.spring_rest_buffer)
+        self.stretch_rest_lengths.assign(self.rest_lengths)

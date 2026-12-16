@@ -6,9 +6,9 @@
 
 import numpy as np
 
+from .contact_geometry import FINGERS as ROUTE
 from .contact_geometry import finger_capsule
 
-ROUTE = ("thumb", "index", "middle", "ring", "little")
 WRAP_ANGLES = (np.pi / 2, 0.0, -np.pi / 2)
 
 
@@ -43,9 +43,21 @@ def site_positions(transforms, sites):
     return np.array([(transforms[name] @ np.r_[point, 1])[:3] for name, point in sites])
 
 
-def build_rope(transforms, spacing=0.003, side="left", span_lengths=None, rope_radius=0.001):
+def build_rope(transforms, spacing=0.003, side="left", span_lengths=None, rope_radius=0.001, *, loop_length=None):
+    """Discretize the loop from either a total length or explicit span lengths."""
     sites = wrap_sites(side, rope_radius)
     positions = site_positions(transforms, sites)
+    radii = [finger_capsule(f, "DIP", side)[2] + rope_radius + 0.00015 for f in ROUTE]
+    if loop_length is not None:
+        if span_lengths is not None:
+            raise ValueError("specify either loop_length or span_lengths, not both")
+        # Budget the half-circle wraps, not their shorter chords.
+        wrap_length = sum(np.pi * r for r in radii)
+        if not np.isfinite(loop_length) or loop_length <= wrap_length:
+            raise ValueError(f"rope length must exceed the initial wrap length ({wrap_length:.4f} m)")
+        span_lengths = np.linalg.norm(np.roll(positions, -1, axis=0) - positions, axis=1)
+        free = span_lengths[2::3]
+        free *= (loop_length - wrap_length) / free.sum()
     particles, site_indices = [], []
     for i, a in enumerate(positions):
         b = positions[(i + 1) % len(positions)]
@@ -53,10 +65,8 @@ def build_rope(transforms, spacing=0.003, side="left", span_lengths=None, rope_r
         finger = ROUTE[i // 3]
         if i % 3 != 2:
             # Sample the actual surface arc; chords would cut through the finger.
-            radius = finger_capsule(finger, "DIP", side)[2] + rope_radius + 0.00015
-            count = max(3, int(np.ceil(radius * np.pi / 2 / spacing)))
-            angles = np.array(WRAP_ANGLES)
-            theta = np.linspace(angles[i % 3], angles[i % 3 + 1], count, endpoint=False)
+            count = max(3, int(np.ceil(radii[i // 3] * np.pi / 2 / spacing)))
+            theta = np.linspace(WRAP_ANGLES[i % 3], WRAP_ANGLES[i % 3 + 1], count, endpoint=False)
             local = wrap_arc(finger, theta, side, rope_radius)
             tf = transforms[f"{side}_{finger}_DIP_link"]
             particles.extend(local @ tf[:3, :3].T + tf[:3, 3])

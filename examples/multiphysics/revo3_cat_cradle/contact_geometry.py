@@ -6,6 +6,9 @@
 
 import numpy as np
 
+FINGERS = ("thumb", "index", "middle", "ring", "little")
+SEGMENTS = ("MCP", "PIP", "DIP")
+
 
 def finger_capsule(finger, segment, side="left"):
     # center, radius, half cylinder length; meters in the URDF link frame.
@@ -30,18 +33,20 @@ def finger_capsule(finger, segment, side="left"):
     return center, axis, radius, half_height
 
 
+def _spine_offsets(points, transform, center, axis, half):
+    offsets = (points - transform[:3, 3]) @ transform[:3, :3] - center
+    return offsets - np.clip(offsets @ axis, -half, half)[:, None] * axis
+
+
 def clear_initial_intersections(points, transforms, side, rope_radius):
     """One-time geometric placement, never called while integrating motion."""
     p = points.astype(np.float64).copy()
     for _ in range(8):
-        for finger in ("thumb", "index", "middle", "ring", "little"):
-            for segment in ("MCP", "PIP", "DIP"):
+        for finger in FINGERS:
+            for segment in SEGMENTS:
                 center, axis, radius, half_height = finger_capsule(finger, segment, side)
                 tf = transforms[f"{side}_{finger}_{segment}_link"]
-                local = (p - tf[:3, 3]) @ tf[:3, :3]
-                along = np.clip((local - center) @ axis, -half_height, half_height)
-                closest = center + along[:, None] * axis
-                delta = local - closest
+                delta = _spine_offsets(p, tf, center, axis, half_height)
                 distance = np.linalg.norm(delta, axis=1)
                 required = radius + rope_radius + 0.00015
                 inside = distance < required
@@ -54,6 +59,5 @@ def clear_initial_intersections(points, transforms, side, rope_radius):
 def capsule_gap(points, transform, finger, segment, rope_radius):
     """Minimum signed rope-to-capsule surface distance in the link frame."""
     center, axis, radius, half = finger_capsule(finger, segment)
-    offsets = (points - transform[:3, 3]) @ transform[:3, :3] - center
-    offsets -= np.clip(offsets @ axis, -half, half)[:, None] * axis
+    offsets = _spine_offsets(points, transform, center, axis, half)
     return float(np.linalg.norm(offsets, axis=1).min() - radius - rope_radius)

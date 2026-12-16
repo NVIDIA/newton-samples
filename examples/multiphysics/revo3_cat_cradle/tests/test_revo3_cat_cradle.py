@@ -11,6 +11,7 @@ import warp as wp
 from ..example_revo3_cat_cradle import MIN_PICKUP_LIFT_M, Example, palm_crossings
 from ..hand import Hand, default_urdf
 from ..motion import DATA, RecordedMotion
+from ..sim import Config, Simulation
 
 
 def test_forward_reverse_joint_continuity():
@@ -98,3 +99,37 @@ def test_cpu_strand_pickup():
 @pytest.mark.cuda
 def test_cuda_strand_pickup(cuda_device):
     check_pickup()
+
+
+@pytest.mark.cuda
+def test_cuda_graph_replay_odd_substeps(cuda_device):
+    hand = Hand(default_urdf())
+    # Exercise both graph directions across frames; keep the original dt and
+    # a moving finger trajectory, without needing a complete motion replay.
+    config = Config(device="cuda:0", fps=960, substeps=3, iterations=2, adaptive_length=False)
+    sim = Simulation(hand, config)
+    reference = Simulation(hand, config)
+    reference.cuda_stepper = None
+    start = 4.2 / sim.motion.speed
+    for s in (sim, reference):
+        s.t = start
+        s.q, s.phase = s.motion.sample(start)
+        s.transforms = s.hand.fk(s.q)
+    for frame, move in enumerate((True, True, False), 1):
+        t = start + frame / config.fps
+        sim.advance(t, move)
+        reference.advance(t, move)
+        assert sim.t == reference.t
+        np.testing.assert_allclose(sim.state.body_q.numpy(), reference.state.body_q.numpy(), atol=1e-6)
+        np.testing.assert_allclose(sim.state.body_qd.numpy(), reference.state.body_qd.numpy(), atol=1e-5)
+        np.testing.assert_allclose(sim.state.particle_q.numpy(), reference.state.particle_q.numpy(), atol=1e-5)
+
+
+@pytest.mark.cuda
+def test_cuda_without_memory_pool(cuda_device):
+    with wp.ScopedMempool("cuda:0", False):
+        sim = Simulation(Hand(default_urdf()), Config(device="cuda:0", substeps=2, fps=1440, iterations=2))
+        sim.advance(1 / sim.config.fps)
+        assert not sim.cuda_stepper.graphs
+        assert sim.cuda_stepper.index.numpy()[0] == 2
+        assert np.all(np.isfinite(sim.state.particle_q.numpy()))
