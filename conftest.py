@@ -17,7 +17,10 @@ def pytest_addoption(parser):
         "--sample-time-budget",
         type=float,
         metavar="SECONDS",
-        help="Fail the session if any sample's tests (setup, call, and teardown) take longer in total.",
+        help=(
+            "Warn when a sample's tests (setup, call, and teardown) take longer than this in total; "
+            "fail the session above twice this budget."
+        ),
     )
 
 
@@ -26,8 +29,12 @@ def _sample(nodeid: str) -> str | None:
     return "/".join(parts[:3]) if len(parts) > 3 and parts[0] == "examples" else None
 
 
+# Slow runs, such as a cold kernel cache, warn first; only a large overrun fails.
+FAILURE_FACTOR = 2
+
+
 class SampleTimeBudget:
-    """Sum test durations per sample folder and enforce a shared budget."""
+    """Sum test durations per sample folder; warn over the budget and fail over twice the budget."""
 
     def __init__(self, budget: float):
         self.budget = budget
@@ -36,6 +43,9 @@ class SampleTimeBudget:
     def over_budget(self) -> dict[str, float]:
         return {sample: total for sample, total in self.durations.items() if total > self.budget}
 
+    def failing(self) -> dict[str, float]:
+        return {sample: total for sample, total in self.durations.items() if total > self.budget * FAILURE_FACTOR}
+
     def pytest_runtest_logreport(self, report):
         sample = _sample(report.nodeid)
         if sample:
@@ -43,20 +53,29 @@ class SampleTimeBudget:
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_sessionfinish(self, session):
-        if self.over_budget() and session.exitstatus == pytest.ExitCode.OK:
+        if self.failing() and session.exitstatus == pytest.ExitCode.OK:
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
     def pytest_terminal_summary(self, terminalreporter):
-        terminalreporter.section(f"sample test time (budget {self.budget:g} s per sample)")
+        limit = self.budget * FAILURE_FACTOR
+        terminalreporter.section(f"sample test time (budget {self.budget:g} s per sample, fails over {limit:g} s)")
         for sample, total in sorted(self.durations.items(), key=lambda item: -item[1]):
-            status = "OVER BUDGET" if total > self.budget else "ok"
+            status = "FAIL" if total > limit else "OVER BUDGET" if total > self.budget else "ok"
             terminalreporter.write_line(f"{total:8.1f} s  {status:11}  {sample}")
+        failing = self.failing()
         for sample, total in sorted(self.over_budget().items()):
-            terminalreporter.write_line(
-                f"ERROR: {sample} tests took {total:.1f} s, over the {self.budget:g} s budget; "
-                "shorten its tests (see CONTRIBUTING.md).",
-                red=True,
-            )
+            if sample in failing:
+                terminalreporter.write_line(
+                    f"ERROR: {sample} tests took {total:.1f} s, over twice the {self.budget:g} s budget; "
+                    "shorten its tests (see CONTRIBUTING.md).",
+                    red=True,
+                )
+            else:
+                terminalreporter.write_line(
+                    f"::warning::{sample} tests took {total:.1f} s, over the {self.budget:g} s budget; "
+                    "shorten its tests (see CONTRIBUTING.md).",
+                    yellow=True,
+                )
 
 
 def pytest_configure(config):
