@@ -57,9 +57,9 @@ at revision `cf555642878f3e4b0c7864fde86a3fd547f01c84`. The hand link meshes,
 fingertip tetrahedra, six textured YCB scans, collision meshes, grasp plans and
 the authors' solver are fetched at runtime, not redistributed in our source or wheel.
 
-- YCB `google_16k` scans: Calli et al., *The YCB Object and Model Set*, ICAR 2015 /
-  IJRR 2017, [YCB Benchmarks](https://www.ycbbenchmarks.com/). Upstream identifies
-  the scans as [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- YCB `google_16k` scans and textures: Calli et al., *The YCB Object and Model Set*,
+  ICAR 2015 / IJRR 2017. The [dataset license](https://registry.opendata.aws/ycb-benchmarks/)
+  is [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - Revo3 right-hand and fingertip meshes: the Revo3 hand model, as credited in the
   [upstream README](https://github.com/DavidLXu/revo3-ycb-tactile-grasp/blob/cf555642878f3e4b0c7864fde86a3fd547f01c84/README.md#credits).
 - The external FEM/IPC backend comes from `newton-tactile-simulation`; see the

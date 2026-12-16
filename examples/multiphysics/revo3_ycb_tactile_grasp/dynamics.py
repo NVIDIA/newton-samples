@@ -7,6 +7,7 @@ import math
 from contextlib import ExitStack, contextmanager
 from functools import partial
 from threading import RLock
+from time import perf_counter
 
 import numpy as np
 
@@ -70,20 +71,61 @@ def _make_session(object_id, device):
     import warp as wp
     from revo3_grasp.sim import GraspSession
     from vbd_tactile import ipc_gpu_contact_hessian, ipc_gpu_hessian, ipc_gpu_kernels, ipc_vbd
+    from vbd_tactile.revo3 import contact_resultants
+
+    class TactileSession(GraspSession):
+        @property
+        def positions(self):
+            return self.hand.state.particle_q.numpy()
+
+        def step_curls(self, curls):
+            # The solver checks acceptance before returning; reading the resultant
+            # below waits on this device. No global GPU barriers are needed for timing.
+            start = perf_counter()
+            diag = self._step(curls)
+            self.curls = dict(curls)
+            self._update_snapshot(diag=diag)
+            self.last["wall_ms"] = (perf_counter() - start) * 1000
+            return self.last
+
+        def _update_snapshot(self, wall_ms=0.0, diag=None):
+            # Use the pinned solver's own force reduction. Its general-purpose
+            # snapshot also downloads every FEM node and computes unused local meshes.
+            hand = self.hand
+            solver = hand.solver
+            totals = hand._contact_resultants
+            totals.zero_()
+            wp.launch(
+                contact_resultants,
+                hand.model.particle_count,
+                inputs=[solver._particle_owners, solver.contact_forces, solver.self_contact_forces],
+                outputs=[totals],
+                device=hand.model.device,
+            )
+            net = totals.numpy().sum(axis=0)
+            vectors = net[: len(FINGERS)]
+            self.last = {
+                "status": "ok",
+                "wall_ms": wall_ms,
+                "forces_N": np.linalg.norm(vectors, axis=1),
+                "force_vectors_N": vectors,
+                "object_force_N": net[len(FINGERS)],
+            }
+            if diag is not None:
+                self.last.update(
+                    (k, getattr(diag, k))
+                    for k in ("converged", "iterations", "internal_substeps", "max_residual_N", "min_tet_jacobian")
+                )
 
     pair = (newton.__version__, wp.__version__)
-    if not wp.get_device(device).is_cuda:
-        raise ValueError("The Revo3 FEM/IPC solver requires a CUDA device.")
-
-    # Upstream checks an explicit allowlist during construction. Extend it only
-    # for runtimes exercised by this sample; never pretend to be another version.
-    main_pair = ("1.10.0.dev0", "1.20.1")
+    # Upstream checks an explicit allowlist. Locked Newton 1.9 and current main
+    # both use the same Warp 1.20 CG interface. Keep its nested CUDA graph intact.
+    warp_120 = pair in {("1.9.0", "1.20.1"), ("1.10.0.dev0", "1.20.1")}
     with _ADAPTER_LOCK, ExitStack() as stack, wp.ScopedDevice(device):
-        if pair in {("1.7.0", "1.17.0"), main_pair}:
+        if warp_120:
             stack.enter_context(
                 _temporary_binding(ipc_vbd, "SUPPORTED_RUNTIME_PAIRS", ipc_vbd.SUPPORTED_RUNTIME_PAIRS | {pair})
             )
-        if pair == main_pair:
             from vbd_tactile import ipc_gpu_graph
 
             stack.enter_context(_temporary_binding(ipc_gpu_graph, "NestedCG", _warp_120_cg()))
@@ -92,7 +134,7 @@ def _make_session(object_id, device):
         for module in (ipc_gpu_kernels, ipc_gpu_hessian, ipc_gpu_contact_hessian):
             if wp.get_module_options(module).get("max_unroll") != 4:
                 wp.set_module_options({"max_unroll": 4}, module=module)
-        return GraspSession(object_id, device=device, dt=DT)
+        return TactileSession(object_id, device=device, dt=DT)
 
 
 class Grasp:
@@ -131,8 +173,8 @@ class Grasp:
                 if forces[:, j].max() >= 0.05:
                     raise AssertionError(f"Unexpected contact on {finger}: {forces[:, j].max():.3g} N")
                 continue
-            # The softest published planned contact (mug) still exceeds 1 N.
-            if hold[j] < 0.05:
+            # Even the softest planned hold (the mug's little finger) exceeds 1 N.
+            if hold[j] < 0.5:
                 raise AssertionError(f"{finger} did not sustain contact: {hold[j]:.3g} N")
             if rest[j] > 0.25 * hold[j]:
                 raise AssertionError(f"{finger} did not release: {hold[j]:.3g} N held, {rest[j]:.3g} N at rest")

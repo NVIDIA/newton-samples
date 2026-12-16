@@ -56,6 +56,7 @@ def test_rejected_frame_is_not_consumed(monkeypatch):
     [
         (12, 4, np.nan, "Invalid per-pad forces"),
         (47, 2, 0, "sustain contact"),
+        (47, 2, 0.1, "sustain contact"),
         (47, 3, 2, "Unexpected contact"),
         (80, 0, 2, "did not release"),
     ],
@@ -79,21 +80,30 @@ def test_validation_catches_invalid_force_histories(monkeypatch, frame, finger, 
 
 
 @pytest.mark.cuda
-def test_complete_apple_grasp(cuda_device):
+@pytest.mark.parametrize("object_id,contacts", [("013_apple", 5), ("006_mustard_bottle", 3)])
+def test_complete_grasp(cuda_device, object_id, contacts):
     from examples.multiphysics.revo3_ycb_tactile_grasp.assets import prepare_source
 
     prepare_source()
-    grasp = dynamics.Grasp("013_apple", "cuda:0")
+    grasp = dynamics.Grasp(object_id, "cuda:0")
     session = grasp.session
     assert tuple(session.hand.fingers) == dynamics.FINGERS
     assert sum(r.stop - r.start for r in session.ranges.values()) == 7756
     assert session.hand.model.tet_count == 26546
     rigid = session.hand.rigid_ranges[0]
     initial_object = session.positions[rigid].copy()
+    assert sum(f["contact"] for f in session.plan["fingers"].values()) == contacts
     for _ in range(dynamics.NUM_FRAMES):
         grasp.step()
         assert session.last["converged"]
         assert session.last["max_residual_N"] <= 1.0e-6
         assert session.last["min_tet_jacobian"] >= 0.05
         np.testing.assert_allclose(session.positions[rigid], initial_object, atol=1e-12, rtol=0)
+        if grasp.frame == 44:  # Check the lightweight readout against upstream at a loaded frame.
+            snapshot = session.hand.snapshot(optical=False)
+            reference = [snapshot["fingers"][f]["force_world_N"] for f in dynamics.FINGERS]
+            np.testing.assert_allclose(session.last["force_vectors_N"], reference, rtol=1e-6, atol=1e-8)
+            np.testing.assert_allclose(
+                session.last["object_force_N"], snapshot["rigid_meshes"][0]["force_world_N"], rtol=1e-6, atol=1e-8
+            )
     grasp.validate()

@@ -47,17 +47,19 @@ def test_usd_snapshot_preserves_winding_uvs_and_deformation(tmp_path, monkeypatc
         **{f"verts/{n}": points for n in (name, rubber)},
         **{f"faces/{n}": faces for n in (name, rubber)},
     )
-    monkeypatch.setitem(sys.modules, "revo3_grasp.synergy", SimpleNamespace(FINGERS=("index",)))
 
     # Reflection plus a quarter turn: passing this matrix straight to a
     # quaternion conversion either fails or points the link the wrong way.
     pose = np.array([[0, -1, 0, 0.03], [-1, 0, 0, 0.02], [0, 0, 1, 0.11], [0, 0, 0, 1.0]])
+    positions = np.vstack([[-1, -1, -1], points])
+    state = SimpleNamespace(particle_q=wp.array(positions, dtype=wp.vec3d, device="cpu"))
     session = SimpleNamespace(
         object_id=scan.name,
         object_to_world=np.eye(4),
         link_poses=lambda: {name: pose, rubber: pose},
         gel_surface=lambda finger: (np.array([3, 1, 2]), faces),
-        positions=np.vstack([[-1, -1, -1], points]),
+        ranges={"index": slice(1, 4)},
+        hand=SimpleNamespace(state=state),
     )
     output = tmp_path / "grasp.usdc"
     with wp.ScopedDevice("cpu"):
@@ -65,7 +67,8 @@ def test_usd_snapshot_preserves_winding_uvs_and_deformation(tmp_path, monkeypatc
         visuals = Visuals(viewer, session, "cpu")
         for i in range(2):
             pose[0, 3] += 0.002
-            session.positions[3, 2] += 0.001
+            positions[3, 2] += 0.001
+            state.particle_q.assign(positions)
             viewer.begin_frame(i / 30)
             visuals.render()
             viewer.end_frame()
@@ -87,7 +90,7 @@ def test_usd_snapshot_preserves_winding_uvs_and_deformation(tmp_path, monkeypatc
     gel = UsdGeom.Mesh.Get(stage, "/root/gels/index")
     assert gel.GetPointsAttr().GetTimeSamples() == [0.0, 1.0]
     assert gel.GetSubdivisionSchemeAttr().Get() == UsdGeom.Tokens.none
-    np.testing.assert_allclose(gel.GetPointsAttr().Get(1.0), session.positions[[3, 1, 2]], atol=1e-8)
+    np.testing.assert_allclose(gel.GetPointsAttr().Get(1.0), positions[[3, 1, 2]], atol=1e-8)
     assert not np.array_equal(gel.GetNormalsAttr().Get(0.0), gel.GetNormalsAttr().Get(1.0))
     obj = stage.GetPrimAtPath("/root/object/ycb_013_fixture/instance_0")
     assert len(UsdGeom.PrimvarsAPI(obj).GetPrimvar("st").Get()) == 3
@@ -112,8 +115,13 @@ def test_proxy_hand_uses_joint_poses_and_pad_centers(tmp_path, scan):
     positions = np.arange(30, dtype=float).reshape(10, 3) / 1000
     ranges = {f: slice(2 * i, 2 * i + 2) for i, f in enumerate(FINGERS)}
     # No links.npz or gel surface mesh is supplied to this renderer.
+    state = SimpleNamespace(particle_q=wp.array(positions, dtype=wp.vec3d, device="cpu"))
     session = SimpleNamespace(
-        object_id=scan.name, object_to_world=np.eye(4), link_poses=lambda: poses, positions=positions, ranges=ranges
+        object_id=scan.name,
+        object_to_world=np.eye(4),
+        link_poses=lambda: poses,
+        hand=SimpleNamespace(state=state),
+        ranges=ranges,
     )
     output = tmp_path / "proxy.usdc"
     with wp.ScopedDevice("cpu"):
@@ -122,6 +130,7 @@ def test_proxy_hand_uses_joint_poses_and_pad_centers(tmp_path, scan):
             visuals = Visuals(viewer, session, "cpu", proxy_hand=True)
             for frame in range(2):
                 positions[:, 0] += 0.001
+                state.particle_q.assign(positions)
                 poses["right_thumb_MCP_link"][0, 3] += 0.002
                 viewer.begin_frame(frame / 30)
                 visuals.render()

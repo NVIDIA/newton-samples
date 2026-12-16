@@ -9,15 +9,16 @@ import numpy as np
 import warp as wp
 
 import examples
-from examples.multiphysics.revo3_ycb_tactile_grasp.assets import OBJECTS, prepare_source
-from examples.multiphysics.revo3_ycb_tactile_grasp.dynamics import DT, FINGERS, NUM_FRAMES, Grasp
-from examples.multiphysics.revo3_ycb_tactile_grasp.visuals import Visuals
+
+from .assets import OBJECTS, prepare_source, source_directory
+from .dynamics import DT, FINGERS, NUM_FRAMES, Grasp
+from .visuals import Visuals
 
 
 class Example:
     def __init__(self, viewer, args):
         self.viewer = viewer
-        device = wp.get_device(args.device)
+        device = wp.get_device(args.device) if args.device else wp.get_preferred_device()
         if not device.is_cuda:
             raise ValueError("The authors' FEM/IPC solver needs an NVIDIA GPU. Select --device cuda:0.")
         prepare_source(args.original_assets)
@@ -29,11 +30,12 @@ class Example:
         parser = examples.create_parser()
         parser.set_defaults(num_frames=NUM_FRAMES)
         parser.add_argument("--object", choices=OBJECTS, default="013_apple", help="YCB scan and matching grasp plan")
+        parser.add_argument("--mp4", "--save-video", type=Path, metavar="FILE.mp4", help="Record the GL view to an MP4")
         parser.add_argument(
             "--proxy-hand", action="store_true", help="Draw joints and pad centers instead of hand meshes"
         )
         parser.add_argument(
-            "--original-assets", type=Path, help="Local pinned author checkout (default: download once)"
+            "--original-assets", type=source_directory, help="Local pinned source directory (default: download once)"
         )
         return parser
 
@@ -57,5 +59,12 @@ class Example:
 
 
 if __name__ == "__main__":
-    viewer, args = examples.init(Example.create_parser())
-    examples.run(Example(viewer, args), args)
+    parser = Example.create_parser()
+    args = parser.parse_args()
+    if args.mp4 is not None:
+        from .video import record_mp4
+
+        record_mp4(Example, parser, args)
+    else:
+        viewer, args = examples.init(parser)
+        examples.run(Example(viewer, args), args)
