@@ -2,7 +2,7 @@
 
 [Back to Newton Samples](../../../README.md#examples) · [Source](example_revo3_ycb_tactile_grasp.py)
 
-![Newton simulation during the hold phase: a jointed proxy hand closes around the textured YCB apple, with orange markers at the five fingertip pads.](images/preview.png)
+![A right hand with rounded gray fingers, a dark palm and orange fingertip markers holds a textured YCB apple.](images/preview.png)
 
 The Revo3 right hand closes around one of six objects, squeezes, holds, and releases.
 The five fingertip gels are simulated volumes (7,756 nodes and 26,546 tetrahedra),
@@ -10,8 +10,8 @@ not animated surface meshes. The authors' Warp FEM/IPC solver computes their def
 friction and contact forces using Newton model and state containers. Finger motion is
 prescribed; the object stays fixed, as in the original demonstration. This is a
 tactile squeeze, not a pick-and-lift task. The preview is frame 44 (hold) from a
-Newton OpenGL run. The proxy hand follows the live joint poses; orange spheres mark
-the centers of the simulated pads. The apple is rendered from the
+Newton OpenGL run. The gray capsules follow the right-hand joint poses; the orange
+spheres mark the centers of the simulated pads. The apple is rendered from the
 [YCB scan (Calli et al., CC BY 4.0)](../../../THIRD_PARTY_NOTICES.md#revo3-ycb-tactile-grasp).
 
 ## Run

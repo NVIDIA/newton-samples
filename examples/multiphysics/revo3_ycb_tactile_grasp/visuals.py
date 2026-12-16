@@ -17,6 +17,13 @@ _RUBBER = (0.17, 0.21, 0.25), 0.82, 0.0
 _LED = (0.12, 0.69, 0.82), 0.28, 0.1
 _GEL = (0.98, 0.59, 0.23)
 _SCAN = (1.0, 1.0, 1.0), 0.57, 0.0
+# Match the Cat's Cradle preview palette. These are display primitives only.
+_PROXY_FINGER = (0.64, 0.69, 0.74)
+_PROXY_PALM = (0.25, 0.31, 0.38)
+# MCP, PIP, DIP: axial center offset, radius, cylinder half-height in meters.
+# A shorter distal shell exposes the independently measured pad center.
+_FINGER_CAPSULES = ((0.023, 0.010, 0.014), (0.015, 0.009, 0.008), (0.002, 0.007, 0.003))
+_THUMB_CAPSULES = ((0.021, 0.011, 0.011), (0.016, 0.010, 0.009), (0.002, 0.007, 0.003))
 
 
 def _normals(points, faces):
@@ -151,53 +158,41 @@ class Visuals:
         # All six upstream grasps hold the object at a prescribed, fixed pose.
         self._instance(f"/object/{name}", name, self._transforms([pose], [sign]), _SCAN, textured=True)
 
-        if self.proxy_hand:
-            self.viewer.log_geo("/geometry/bone", newton.GeoType.CYLINDER, (1.0, 1.0), 0.0, True, hidden=True)
-        else:
+        if not self.proxy_hand:
             self._initialize_hand(poses)
         self._set_camera()
 
     def _render_proxy_hand(self, poses):
-        # Only joint origins and one centroid per simulated pad enter the drawing.
-        # The primitives are display glyphs, not collision shapes or FEM surfaces.
-        joints, pads, bones, scales = [], [], [], []
+        # One rounded capsule per phalanx. The right thumb extends along local
+        # +Y, the other fingers along +Z. Dimensions are in meters, not FEM geometry.
         for finger in dynamics.FINGERS:
-            base = "CMP" if finger == "thumb" else "MPR"
-            chain = [poses[f"right_{finger}_{joint}_link"][:3, 3] for joint in (base, "MCP", "PIP", "DIP")]
-            pad = self.session.positions[self.session.ranges[finger]].mean(axis=0)
-            joints.extend(chain)
-            pads.append(pad)
-            for a, b in zip(chain, [*chain[1:], pad], strict=True):
-                direction = b - a
-                length = np.linalg.norm(direction)
-                if length > 1e-8:
-                    rot = wp.quat_between_vectors(wp.vec3(0, 0, 1), wp.vec3(*(direction / length)))
-                    bones.append(wp.transform((a + b) * 0.5, rot))
-                    scales.append((0.0065, 0.0065, length * 0.5))
-        palm = poses["right_palm"]
+            thumb = finger == "thumb"
+            segments = _THUMB_CAPSULES if thumb else _FINGER_CAPSULES
+            for joint, (offset, radius, half_height) in zip(("MCP", "PIP", "DIP"), segments, strict=True):
+                pose = poses[f"right_{finger}_{joint}_link"].copy()
+                pose[:3, 3] += offset * pose[:3, 1 if thumb else 2]
+                if thumb:
+                    # Rotate the capsule's +Z axis to the link's +Y.
+                    pose[:3, :3] = pose[:3, [0, 2, 1]] * [1, -1, 1]
+                self.viewer.log_shapes(
+                    f"/proxy/{finger}/{joint}",
+                    newton.GeoType.CAPSULE,
+                    (radius, half_height),
+                    self._transforms([pose], [1]),
+                    colors=self._array([_PROXY_FINGER], wp.vec3),
+                )
+        palm = poses["right_hand_base_link"].copy()
+        palm[:3, 3] += 0.058 * palm[:3, 2]
         self.viewer.log_shapes(
             "/proxy/palm",
             newton.GeoType.BOX,
-            (0.012, 0.042, 0.042),
+            (0.013, 0.039, 0.039),
             self._transforms([palm], [1]),
-            colors=self._array([(0.23, 0.36, 0.45)], wp.vec3),
+            colors=self._array([_PROXY_PALM], wp.vec3),
         )
-        self.viewer.log_instances(
-            "/proxy/bones",
-            "/geometry/bone",
-            self._array(bones, wp.transform),
-            self._array(scales, wp.vec3),
-            self._array([(0.52, 0.70, 0.78)] * len(bones), wp.vec3),
-            None,
-        )
+        pads = [self.session.positions[self.session.ranges[f]].mean(axis=0) for f in dynamics.FINGERS]
         self.viewer.log_points(
-            "/proxy/joints",
-            self._array(joints, wp.vec3),
-            radii=0.0072,
-            colors=self._array([(0.30, 0.46, 0.55)] * len(joints), wp.vec3),
-        )
-        self.viewer.log_points(
-            "/proxy/pads", self._array(pads, wp.vec3), radii=0.009, colors=self._array([_GEL] * len(pads), wp.vec3)
+            "/proxy/pads", self._array(pads, wp.vec3), radii=0.0115, colors=self._array([_GEL] * len(pads), wp.vec3)
         )
 
     def _set_camera(self):

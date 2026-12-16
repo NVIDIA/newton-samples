@@ -103,9 +103,9 @@ def test_proxy_hand_uses_joint_poses_and_pad_centers(tmp_path, scan):
     pytest.importorskip("pxr")
     from pxr import Usd, UsdGeom
 
-    poses = {"right_palm": np.eye(4)}
+    poses = {"right_hand_base_link": np.eye(4)}
     for i, finger in enumerate(FINGERS):
-        for j, joint in enumerate(("CMP" if finger == "thumb" else "MPR", "MCP", "PIP", "DIP")):
+        for j, joint in enumerate(("MCP", "PIP", "DIP")):
             pose = np.eye(4)
             pose[:3, 3] = (0, i * 0.02, j * 0.02)
             poses[f"right_{finger}_{joint}_link"] = pose
@@ -132,7 +132,13 @@ def test_proxy_hand_uses_joint_poses_and_pad_centers(tmp_path, scan):
     assert stage.GetPrimAtPath("/root/object/ycb_013_fixture/instance_0")
     assert not stage.GetPrimAtPath("/root/hand") and not stage.GetPrimAtPath("/root/gels")
     pads = UsdGeom.PointInstancer.Get(stage, "/root/proxy/pads").GetPositionsAttr()
-    joints = UsdGeom.PointInstancer.Get(stage, "/root/proxy/joints").GetPositionsAttr()
     np.testing.assert_allclose(pads.Get(1), [positions[ranges[f]].mean(axis=0) for f in FINGERS], atol=1e-8)
     assert not np.array_equal(pads.Get(0), pads.Get(1))
-    assert not np.array_equal(joints.Get(0), joints.Get(1))
+    for finger in FINGERS:
+        for joint in ("MCP", "PIP", "DIP"):
+            assert stage.GetPrimAtPath(f"/root/proxy/{finger}/{joint}/instance_0")
+    thumb = UsdGeom.Xformable(stage.GetPrimAtPath("/root/proxy/thumb/MCP/instance_0"))
+    thumb_pose = np.asarray(thumb.ComputeLocalToWorldTransform(1)).T
+    np.testing.assert_allclose(thumb_pose[:3, 3], [0.004, 0.021, 0], atol=1e-7)
+    np.testing.assert_allclose(thumb_pose[:3, 2], [0, 1, 0], atol=1e-6)
+    assert not np.array_equal(thumb.ComputeLocalToWorldTransform(0), thumb.ComputeLocalToWorldTransform(1))
