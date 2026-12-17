@@ -16,7 +16,6 @@ from .contact_geometry import FINGERS, SEGMENTS, capsule_gap
 from .hand import Hand, default_urdf
 from .motion import DATA, RecordedMotion, TimeScaledMotion
 from .sim import Config, Simulation
-from .video import mp4_path, record_video
 from .visual_hand import LEFT_URDF, VisualHand, visual_checkout
 
 MIN_PICKUP_LIFT_M = 0.023
@@ -173,23 +172,10 @@ class Example:
         assets.add_argument(
             "--visual-assets", type=visual_checkout, help="Local brainco-description checkout for visual hand meshes"
         )
-        parser.add_argument(
-            "--save-video",
-            nargs="?",
-            const=Path("revo3-cat-cradle.mp4"),
-            type=mp4_path,
-            metavar="FILE.mp4",
-            help="Render offscreen and save an MP4 (default filename: revo3-cat-cradle.mp4)",
-        )
         parser.set_defaults(num_frames=540)
         return parser
 
 
 if __name__ == "__main__":
-    parser = Example.create_parser()
-    args = parser.parse_args()
-    if args.save_video is not None:
-        record_video(Example, args, parser)
-    else:
-        viewer, args = examples.init(parser)
-        examples.run(Example(viewer, args), args)
+    viewer, args = examples.init(Example.create_parser())
+    examples.run(Example(viewer, args), args)

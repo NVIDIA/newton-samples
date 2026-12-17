@@ -21,14 +21,11 @@ CUDA is used when available; pass `--device cpu` to override. The first run
 downloads and verifies BrainCo's left-hand URDF. For offline proxy rendering,
 pass `--urdf /path/to/revo3_left.urdf`.
 
-To record the 18-second motion offscreen (headless Linux requires EGL/OpenGL):
+To export the 18-second motion as USD without opening a window:
 
 ```sh
-uv run --locked --with imageio-ffmpeg -m examples revo3_cat_cradle --save-video
+uv run --locked -m examples revo3_cat_cradle --viewer usd --output-path revo3.usda
 ```
-
-This writes `revo3-cat-cradle.mp4`; pass a filename after `--save-video` to change it.
-Omit `--with imageio-ffmpeg` if FFmpeg with `libx264` is on your `PATH`.
 
 ### Optional: render the detailed hand
 
@@ -41,7 +38,7 @@ git -C ../brainco-description sparse-checkout set revo3_system/urdf revo3_system
 git -C ../brainco-description checkout --detach 6db7e2ed1d864ee0a3ab6ff62d43a303787137f6
 ```
 
-Pass the checkout root to `--visual-assets` for interactive viewing, MP4 or USD:
+Pass the checkout root to `--visual-assets` for interactive viewing or USD export:
 
 ```sh
 uv run --locked -m examples revo3_cat_cradle --viewer gl --visual-assets ../brainco-description
