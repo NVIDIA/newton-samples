@@ -67,7 +67,9 @@ Choose a sample below for launch instructions, configuration, and validation.
         <img width="100%" src="examples/multiphysics/industrial_lamination/images/preview.jpg" alt="UR5e robot applying laminate to a curved windshield with a deformable roller">
       </a>
     </td>
-    <td width="33%"></td>
+    <td align="center" width="33%">
+      <a href="examples/multiphysics/revo3_cat_cradle/README.md"><img width="100%" src="examples/multiphysics/revo3_cat_cradle/images/preview.png" alt="Revo3 left hand holding a crossed red rope loop"></a>
+    </td>
   </tr>
   <tr>
     <td align="center" width="33%">
@@ -76,7 +78,9 @@ Choose a sample below for launch instructions, configuration, and validation.
     <td align="center" width="33%">
       <a href="examples/multiphysics/industrial_lamination/README.md">Industrial Lamination</a>
     </td>
-    <td width="33%"></td>
+    <td align="center" width="33%">
+      <a href="examples/multiphysics/revo3_cat_cradle/README.md">Revo3 Cat's Cradle</a>
+    </td>
   </tr>
 </table>
 
