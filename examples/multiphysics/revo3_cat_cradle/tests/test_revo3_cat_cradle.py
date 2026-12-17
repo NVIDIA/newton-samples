@@ -67,6 +67,8 @@ def check_pickup():
         sim = example.sim
         assert palm_crossings(sim.initial_positions) == 0
         assert np.all(sim.model.particle_mass.numpy() > 0)
+        assert sim.model.joint_count == 0
+        assert np.all(sim.model.body_flags.numpy() == int(newton.BodyFlags.KINEMATIC))
         # Resume the default CPU run immediately before the pickup window. Only
         # particle positions, velocities and controlled spring lengths are saved.
         # FK is evaluated at the same instant for the next substep's velocities.
@@ -81,6 +83,11 @@ def check_pickup():
         end_frame = int(np.floor(5.2 * sim.config.fps / sim.motion.speed))
         for _ in range(example.frame, end_frame):
             example.step()
+        # The solver must still return the commanded finger pose, even
+        # though there are no free joints or rigid/rigid constraints.
+        np.testing.assert_allclose(
+            sim.state.body_q.numpy(), [list(sim.as_warp(sim.transforms[name])) for name in sim.proxy_links], atol=1e-6
+        )
         assert example.lift > MIN_PICKUP_LIFT_M
         first_contact_frame = int(np.ceil(4.6 * sim.config.fps / sim.motion.speed))
         assert len(example.pickup_gaps) == end_frame - first_contact_frame + 1

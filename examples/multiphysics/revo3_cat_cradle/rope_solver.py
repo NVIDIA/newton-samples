@@ -67,6 +67,31 @@ assert "solve_particle_particle_contacts" in _step_globals, "Newton adapter need
 _step_globals["solve_particle_particle_contacts"] = rope_self_contacts
 
 
+class _ShortRopeGrid(wp.HashGrid):
+    """Bin a short loop in the hand's frontal (Y-Z) plane; contacts remain 3D."""
+
+    def __init__(self, device):
+        super().__init__(1, 64, 64, device=device)
+
+    def build(self, points, radius, groups=None):
+        # Here `radius` is the bin width, NOT the narrow-phase contact radius.
+        # The loop spans the palm mostly in Y-Z. Fold X together, reducing
+        # a typical query from 27 buckets to four; depth-separated strands
+        # may cost extra candidate tests. In Y/Z, group 2x2 cells of Newton's
+        # 128³ grid, retaining its spatial period. Every old bucket the query
+        # visited is covered, including aliases and positions changed after build.
+        # The narrow phase is unchanged, but candidate/float accumulation order
+        # can change. Like stock XPBD, this is a substep snapshot, not CCD.
+        super().build(points, 2 * radius, groups=groups)
+
+
+def configure_rope_grid(model):
+    """Configure this sample's freshly finalized model, before XPBD reserves its grid."""
+    grid = model.particle_grid
+    if model.device.is_cuda and 1 < model.particle_count <= 256 and type(grid) is wp.HashGrid and not grid.reserved:
+        model.particle_grid = _ShortRopeGrid(model.device)
+
+
 class RopeSolverXPBD(SolverXPBD):
     """For one all-dynamic closed particle loop, indexed in strand order."""
 

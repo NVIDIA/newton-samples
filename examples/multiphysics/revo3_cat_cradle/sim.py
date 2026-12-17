@@ -12,9 +12,10 @@ import warp as wp
 from scipy.spatial.transform import Rotation
 
 from .contact_geometry import FINGERS, SEGMENTS, clear_initial_intersections, finger_capsule
+from .kinematic_contacts import WorldContacts
 from .motion import PickupMotion, RecordedMotion, TimeScaledMotion
 from .rope import build_rope
-from .rope_solver import RopeSolverXPBD
+from .rope_solver import RopeSolverXPBD, configure_rope_grid
 from .tension import adjust_lengths, tensioned_lengths
 
 
@@ -91,7 +92,8 @@ class Simulation:
             for segment in SEGMENTS:
                 name = f"{self.hand.side}_{finger}_{segment}_link"
                 self.proxy_links.append(name)
-                body = b.add_body(xform=self.as_warp(self.transforms[name]), is_kinematic=True, label=name)
+                # FK prescribes these maximal-coordinate links directly; no free joints to solve.
+                body = b.add_link(xform=self.as_warp(self.transforms[name]), is_kinematic=True, label=name)
                 pos, _axis, radius, half_height = finger_capsule(finger, segment, self.hand.side)
                 rot = (
                     wp.quat_from_axis_angle(wp.vec3(1.0, 0.0, 0.0), np.pi / 2)
@@ -107,7 +109,7 @@ class Simulation:
                     color=(0.64, 0.69, 0.74),
                 )
         self.proxy_links.append(f"{self.hand.side}_hand_base_link")
-        palm = b.add_body(xform=self.as_warp(self.transforms[self.proxy_links[-1]]), is_kinematic=True, label="palm")
+        palm = b.add_link(xform=self.as_warp(self.transforms[self.proxy_links[-1]]), is_kinematic=True, label="palm")
         b.add_shape_box(
             palm,
             xform=wp.transform((0.0, 0.0, 0.058), wp.quat_identity()),
@@ -118,35 +120,72 @@ class Simulation:
             color=(0.25, 0.31, 0.38),
         )
         b.add_ground_plane(cfg=cfg)
+        # One rope definition, used by both collision/rendering and XPBD.
+        rope = newton.ModelBuilder(gravity=(0.0, 0.0, c.gravity))
         masses = c.rope_linear_density * (material_edges + np.roll(material_edges, 1)) / 2
         for point, mass in zip(p, masses):
-            b.add_particle(point, (0.0, 0.0, 0.0), mass=float(mass), radius=c.radius)
+            rope.add_particle(point, (0.0, 0.0, 0.0), mass=float(mass), radius=c.radius)
         n = len(p)
         for i in range(n):
-            b.add_spring(i, (i + 1) % n, ke=c.stretch_stiffness, kd=c.stretch_damping, control=0.0)
-            b.spring_rest_length[-1] = float(self.rest_lengths[i])
+            rope.add_spring(i, (i + 1) % n, ke=c.stretch_stiffness, kd=c.stretch_damping, control=0.0)
+            rope.spring_rest_length[-1] = float(self.rest_lengths[i])
         # Weak two-hop springs resist kinking; this is a discrete elastic string,
         # not a torsion-bearing Cosserat rod or tetrahedral solid.
         for i in range(n):
-            b.add_spring(i, (i + 2) % n, ke=c.bend_stiffness, kd=0.00001, control=0.0)
+            rope.add_spring(i, (i + 2) % n, ke=c.bend_stiffness, kd=0.00001, control=0.0)
+        b.add_builder(rope)
         self.model = b.finalize(device=c.device)
+        # XPBD reads shape IDs and friction from its own model. Give it the
+        # same shapes in the same order, but no rigid DOFs. Only the scene
+        # model above runs collision detection and supplies animated poses.
+        for i, body in enumerate(b.shape_body):
+            xf = b.shape_transform[i]
+            if body >= 0:
+                if b.body_flags[body] != newton.BodyFlags.KINEMATIC:
+                    raise ValueError("The rope-only solve requires prescribed hand colliders")
+                xf = b.body_q[body] * xf
+            rope.add_shape(body=-1, type=b.shape_type[i], xform=xf, scale=b.shape_scale[i], cfg=cfg)
+        solve_model = rope.finalize(device=self.model.device)
+        configure_rope_grid(solve_model)
+        # Both views have the same particles; only XPBD builds the self-contact grid.
+        self.model.particle_grid = solve_model.particle_grid
+        solve_model.spring_rest_length = self.model.spring_rest_length
+        solve_model.shape_material_mu = self.model.shape_material_mu
+        solve_model.shape_material_friction_mode = self.model.shape_material_friction_mode
         self.stretch_rest_lengths = self.model.spring_rest_length[:n]
         self.body_com_local = self.model.body_com.numpy().copy()
-        self.model.soft_contact_mu = c.friction
-        self.model.particle_adhesion = 0.0
-        self.model.particle_cohesion = 0.0
-        self.model.particle_mu = 0.25
+        for model in (self.model, solve_model):
+            model.soft_contact_mu = c.friction
+            model.particle_adhesion = 0.0
+            model.particle_cohesion = 0.0
+            model.particle_mu = 0.25
         self.solver = RopeSolverXPBD(
-            self.model, iterations=c.iterations, soft_body_relaxation=0.65, soft_contact_relaxation=c.contact_relaxation
+            solve_model,
+            iterations=c.iterations,
+            soft_body_relaxation=0.65,
+            soft_contact_relaxation=c.contact_relaxation,
+            rigid_contact_con_weighting=False,  # No rigid/rigid contacts; keep particle/hand friction unchanged.
         )
         self.contact_capacity = max(1024, 4 * n)
         self.pipeline = newton.CollisionPipeline(
             self.model, soft_contact_max=self.contact_capacity, rigid_contact_max=0
         )
         self.contacts = self.pipeline.contacts()
+        self.world_contacts = WorldContacts(self.contacts)
         self.state = self.model.state()
         self.next = self.model.state()
-        self.control = self.model.control()
+        # Hand poses are prescribed and are not ping-ponged by the rope solver.
+        self.next.body_q, self.next.body_qd = self.state.body_q, self.state.body_qd
+        self.rope_states = {}
+        for scene_state in (self.state, self.next):
+            # XPBD needs only these three particle buffers; borrow the scene's
+            # buffers instead of allocating a second set and discarding it.
+            state = newton.State()
+            state.particle_q = scene_state.particle_q
+            state.particle_qd = scene_state.particle_qd
+            state.particle_f = scene_state.particle_f
+            self.rope_states[scene_state] = state
+        self.control = solve_model.control()
         self.cuda_stepper = None
         if self.model.device.is_cuda:
             from .cuda_step import CudaFrameStepper
@@ -182,8 +221,12 @@ class Simulation:
             count = int(self.contacts.soft_contact_count.numpy()[0])
             if count > self.contact_capacity:
                 raise RuntimeError("Soft contact buffer overflow; increase contact_capacity")
-            self.solver.step(self.state, self.next, self.control, self.contacts, dt)
+            self.solve_rope(dt)
             self.state, self.next = self.next, self.state
+
+    def solve_rope(self, dt):
+        contacts = self.world_contacts.update(self.model, self.state)
+        self.solver.step(self.rope_states[self.state], self.rope_states[self.next], self.control, contacts, dt)
 
     def update_rest_lengths(self, dt):
         c = self.config

@@ -86,4 +86,4 @@ class CudaFrameStepper:
             )
         sim.pipeline.collide(sim.state, sim.contacts)
         wp.launch(_finish_substep, dim=1, inputs=[self.index, self.peak, sim.contacts.soft_contact_count])
-        sim.solver.step(sim.state, sim.next, sim.control, sim.contacts, dt)
+        sim.solve_rope(dt)

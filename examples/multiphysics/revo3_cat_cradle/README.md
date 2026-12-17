@@ -57,6 +57,12 @@ uv run --locked --dev pytest examples/multiphysics/revo3_cat_cradle/tests
 `--test` checks all 540 frames: pickup lift (>23 mm), rope stretch (<1.2×),
 finger contact, star formation and release. Each frame uses 96 XPBD substeps
 with 32 iterations; CUDA batches hand poses and replays captured substeps.
+For short loops on CUDA, the solver bins self-contact candidates in the palm's
+Y–Z plane and checks their actual 3D separation. CPU runs and loops over 256
+particles use Newton's usual 3D grid. The prescribed hand stays in the collision
+and viewer model, but XPBD solves only the rope. Contact points and their surface
+velocities (including finger rotation) are converted to world space once per
+substep, so friction is retained without iterating over rigid hand bodies.
 
 ## Attribution
 
