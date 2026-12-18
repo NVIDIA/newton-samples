@@ -17,3 +17,4 @@
 # /examples/<topic>/<example_folder>/ @your-handle
 /examples/multiphysics/franka_pulley_mechanical_advantage/ @felixmey
 /examples/multiphysics/industrial_lamination/ @Alex-Omar-Nvidia
+/examples/multiphysics/viscous_honey_pouring/ @XiangXiao128

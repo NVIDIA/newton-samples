@@ -67,7 +67,9 @@ Choose a sample below for launch instructions, configuration, and validation.
         <img width="100%" src="examples/multiphysics/industrial_lamination/images/preview.jpg" alt="UR5e robot applying laminate to a curved windshield with a deformable roller">
       </a>
     </td>
-    <td width="33%"></td>
+    <td align="center" width="33%">
+      <a href="examples/multiphysics/viscous_honey_pouring/README.md"><img width="100%" src="examples/multiphysics/viscous_honey_pouring/images/preview.png" alt="Franka robot holding a scoop and pouring honey onto a plate"></a>
+    </td>
   </tr>
   <tr>
     <td align="center" width="33%">
@@ -76,7 +78,9 @@ Choose a sample below for launch instructions, configuration, and validation.
     <td align="center" width="33%">
       <a href="examples/multiphysics/industrial_lamination/README.md">Industrial Lamination</a>
     </td>
-    <td width="33%"></td>
+    <td align="center" width="33%">
+      <a href="examples/multiphysics/viscous_honey_pouring/README.md">Viscous Honey Pouring</a>
+    </td>
   </tr>
 </table>
 
