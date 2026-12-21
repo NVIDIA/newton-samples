@@ -16,6 +16,70 @@ broken if it fails to run or pass its tests against `main`, and an issue is
 assigned to its maintainers as described below.
 
 
+## Example guidelines
+
+### Setup and assets
+
+After the standard repository setup, provide a single `uv run` command to
+launch each example through the existing CLI or its Python entry point. Keep
+example implementations in Python and run examples and tests through `uv`.
+Declare Python dependencies in `pyproject.toml` and lock them with `uv`;
+downloaded assets are managed separately.
+
+Fetch required example assets from Python at runtime, pin their revisions, and
+cache them for subsequent runs. Prefer assets from
+[newton-assets](https://github.com/newton-physics/newton-assets). Do not require
+separate asset-repository clones, Bash setup scripts, manual downloads, or
+asset-export steps. Document first-run network access and system prerequisites,
+such as Git when the Python download helper invokes it, GPU drivers, or a
+graphics display. Distinguish bundled example inputs from user-provided data.
+
+### Scope and shared infrastructure
+
+Keep examples focused on the Newton behavior they demonstrate. Reuse the
+existing examples CLI and applicable viewer APIs.
+Propose reusable capabilities in shared infrastructure rather than duplicating
+them inside individual examples. Blender pipelines, custom video encoders, and
+export tooling should be separate contributions.
+
+### Asset provenance
+
+Document asset sources, pinned revisions, licenses, and required attribution
+alongside the example or in third-party notices. Confirm that preview images
+and other included derivatives may also be redistributed; downloading the
+underlying assets only at runtime does not establish permission to distribute
+their rendered images.
+
+### Performance
+
+Follow the [Newton performance guide](https://newton-physics.github.io/newton/stable/guide/performance.html)
+where applicable: reuse CUDA graphs, choose suitable simulation structures,
+size buffers from measured usage with headroom, and avoid unnecessary
+computation and host/device transfers.
+
+For new or materially changed simulation examples, include a brief performance
+measurement in the PR: hardware, dependency versions, workload, warm-up method,
+timing/synchronization method, and whether rendering is included. Distinguish
+presentation FPS from physics steps per second or real-time factor. Compare
+equivalent workloads and validate accuracy before reducing solver work; there
+is no universal FPS threshold.
+
+### Correctness and documentation
+
+Test the behavior the example demonstrates, not just whether it runs. Include
+assertions that would catch a regression in that behavior, meaningful parameter
+boundaries, finite simulation state, and relevant buffer-overflow checks. Cover
+distinct supported execution paths on the appropriate hardware, including CUDA
+graph replay when used. A skipped hardware-dependent test is not validation of
+that path.
+
+Explain which motions, contacts, and visual effects are simulated and which are
+prescribed or decorative. Document physics timing separately from playback
+timing, including finite-duration behavior and benchmark limitations. Extended
+benchmarks must not count frames with no physics advancement as simulation
+throughput.
+
+
 ## Sample Layout
 
 Each sample lives in its own folder, which holds everything that belongs to it:
@@ -107,8 +171,10 @@ Tests against the locked Newton version must always pass.
 Dependabot opens weekly PRs (Mondays, 06:00 UTC) for Python dependencies in
 `uv.lock` and for GitHub Actions. Minor and patch updates are grouped into one
 PR. Copy-pr-bot automatically starts GPU CI for ready Dependabot PRs with
-verified commits. If a PR needs manual approval, a maintainer can comment
-`/ok to test <sha>`.
+verified commits. If a PR needs manual authorization, an eligible maintainer
+can comment `/ok to test <full-head-sha>`. Check that authorization and test
+results refer to the current head: a successful run for an earlier commit does
+not validate later changes. Review approval and test authorization are separate.
 
 ### Test Time Budget
 
